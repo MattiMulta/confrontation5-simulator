@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "author": "MattiMulta",
   "main": "electron/main.cjs",
   "description": "Simulatore 2D/3D di Confrontation 5 (regole C2015.2016) con IA evolutiva, tornei e statistiche",
   "scripts": {
