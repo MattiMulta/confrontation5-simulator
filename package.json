@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "author": "MattiMulta",
+  "author": "MattiMulta <multarimattia06@gmail.com>",
   "main": "electron/main.cjs",
   "description": "Simulatore 2D/3D di Confrontation 5 (regole C2015.2016) con IA evolutiva, tornei e statistiche",
   "scripts": {
@@ -11,9 +11,9 @@
     "test": "node --test test/*.test.js",
     "app": "electron .",
     "dist": "electron-builder",
-    "dist:mac": "electron-builder --mac",
-    "dist:win": "electron-builder --win",
-    "dist:linux": "electron-builder --linux"
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
   },
   "build": {
     "appId": "com.confrontation5.simulator",
@@ -43,16 +43,34 @@
     "win": {
       "icon": "electron/icon.png",
       "target": [
-        "nsis",
-        "portable"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "linux": {
       "category": "Game",
       "icon": "electron/icon.png",
       "target": [
-        "AppImage"
-      ]
+        "AppImage",
+        "deb"
+      ],
+      "maintainer": "MattiMulta <multarimattia06@gmail.com>"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "electron/icon.png",
+      "uninstallerIcon": "electron/icon.png"
     }
   },
   "devDependencies": {
