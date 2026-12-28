@@ -157,14 +157,20 @@ export class ModelRegistry {
       const mesh = new THREE.Mesh(raw, this.stlMaterials[side] || this.stlMaterials[0]);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      if (spec.upAxis === 'Z') {
-        const wrapper = new THREE.Group();
-        wrapper.rotation.x = -Math.PI / 2;
-        wrapper.add(mesh);
-        inst = wrapper;
+      const b = raw.boundingBox;
+      const rawSize = b ? new THREE.Vector3().subVectors(b.max, b.min) : null;
+      const looksYUp = rawSize && Math.max(rawSize.x, rawSize.y, rawSize.z) <= 2.5 && rawSize.y > rawSize.z * 1.2;
+      const upAxis = looksYUp ? 'Y' : spec.upAxis;
+      const outer = new THREE.Group();
+      if (upAxis === 'Z') {
+        const inner = new THREE.Group();
+        inner.rotation.x = -Math.PI / 2;
+        inner.add(mesh);
+        outer.add(inner);
       } else {
-        inst = mesh;
+        outer.add(mesh);
       }
+      inst = outer;
     } else {
       inst = cloneSkinned(raw);
       inst.traverse(obj => {
@@ -176,6 +182,7 @@ export class ModelRegistry {
     }
 
     // Normalizzazione su BoundingBox: allinea cavalleria alla basetta lunga, scala e poggia sulla basetta
+    if (spec.rotationY) inst.rotation.y += spec.rotationY;
     inst.updateMatrixWorld(true);
     let box = new THREE.Box3().setFromObject(inst);
     const size = new THREE.Vector3();
@@ -205,7 +212,6 @@ export class ModelRegistry {
     inst.position.x -= normCenter.x;
     inst.position.z -= normCenter.z;
     inst.position.y += BASE_HEIGHT - normBox.min.y + (spec.yOffset || 0);
-    if (spec.rotationY) inst.rotation.y += spec.rotationY;
 
     container.remove(procedural);
     container.add(inst);
