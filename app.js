@@ -1460,7 +1460,8 @@ el('camPresetSelect').onchange = () => { if (scene3d) scene3d.setCameraPreset(el
 el('reload3dBtn').onclick = async () => {
   if (scene3d) {
     await scene3d.reloadModels();
-    el('hint').textContent = 'Manifest 3D e modelli ricaricati da assets/models/.';
+    const s = scene3d.registry.stats;
+    el('hint').textContent = `Modelli 3D ricaricati: ${s.stl} STL da Modelli/, ${s.gltf} GLB da assets/models/, ${s.procedural} procedurali.`;
   }
 };
 

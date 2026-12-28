@@ -16,8 +16,10 @@ npm test
 ## Struttura del progetto
 - `src/engine/`: motore regole C5 (`dice.js`, `wound.js`, `rules.js`, `geometry.js`, `command.js`, `actions.js`, `combat.js`, `mystic.js`, `phases.js`, `terrain.js`, `scenarios.js`, `armyBuilder.js`, `armyGenerator.js`, `bot.js`, `learningAi.js`).
 - `src/data/`: database unità (`units.json`/`units.js`, 1024 profili su 19 fazioni), magie e miracoli (`mystic.json`/`mystic.js`, 598 magie e 243 miracoli) e preset (`presets.js`).
-- `src/render3d/`: renderer Three.js (`scene3d.js`, `textures.js`, `modelRegistry.js`, `proceduralModels.js`).
-- `assets/models/`: cartella drop-in per i modelli 3D `.glb`/`.gltf` e configurazione `manifest.json`.
+- `src/render3d/`: renderer Three.js (`scene3d.js`, `textures.js`, `modelRegistry.js`, `stlParser.js`, `proceduralModels.js`).
+- `assets/models/`: `stl-catalog.json` (associazione unità ↔ modelli in `Modelli/`) e `manifest.json` per eventuali override `.glb`/`.gltf`.
+- `Modelli/`: libreria locale di modelli STL per stampa 3D (anche in archivi ZIP), servita al renderer da `server.mjs` senza estrazione su disco.
+- `server.mjs`: server HTTP locale che serve i file del gioco e i modelli STL in `Modelli/`, leggendo al volo le voci degli ZIP e campionando i mesh più pesanti.
 - `index.html`, `style.css`, `app.js`: menu iniziale, interfaccia dark-fantasy e controlli interattivi.
 - `test/`: suite di test (`node --test`).
 

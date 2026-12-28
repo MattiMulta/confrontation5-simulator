@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Simulatore 2D/3D di Confrontation 5 (regole C2015.2016) con IA evolutiva, tornei e statistiche",
   "scripts": {
-    "start": "python3 -m http.server 8080",
+    "start": "node server.mjs",
     "test": "node --test test/*.test.js"
   }
 }
