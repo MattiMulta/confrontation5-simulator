@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const MODELS_ROOT = path.resolve(process.env.MODELS_ROOT || path.join(ROOT, 'Modelli'));
+let MODELS_ROOT = path.resolve(process.env.MODELS_ROOT || path.join(ROOT, 'Modelli'));
 const PORT = Number(process.env.PORT || 8080);
 const DEFAULT_MAX_TRI = 150000;
 const MAX_STL_BYTES = 400 * 1024 * 1024;
@@ -259,57 +259,99 @@ function send(res, status, body, headers = {}) {
   res.end(body);
 }
 
-const server = http.createServer((req, res) => {
-  let url;
-  try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
-  catch { return send(res, 400, 'Bad request'); }
-
-  // Modelli 3D: /models/<percorso-relativo-a-Modelli/>?maxTri=N
-  if (url.pathname.startsWith('/models/')) {
-    let rel;
-    try { rel = decodeURIComponent(url.pathname.slice('/models/'.length)); }
+function createRequestHandler({ root = ROOT } = {}) {
+  return (req, res) => {
+    let url;
+    try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
     catch { return send(res, 400, 'Bad request'); }
-    if (!rel) return send(res, 404, 'Not found');
-    const maxTri = Math.min(500000, Math.max(1000, Number(url.searchParams.get('maxTri')) || DEFAULT_MAX_TRI));
-    const key = `${rel}|${maxTri}`;
-    try {
-      let buf = cacheGet(key);
-      if (!buf) {
-        const raw = loadStl(rel);
-        if (!raw) return send(res, 404, `Modello non trovato: ${rel}`);
-        buf = downsampleStl(raw, maxTri);
-        cacheSet(key, buf);
+
+    // Modelli 3D: /models/<percorso-relativo-a-Modelli/>?maxTri=N
+    if (url.pathname.startsWith('/models/')) {
+      let rel;
+      try { rel = decodeURIComponent(url.pathname.slice('/models/'.length)); }
+      catch { return send(res, 400, 'Bad request'); }
+      if (!rel) return send(res, 404, 'Not found');
+      const maxTri = Math.min(500000, Math.max(1000, Number(url.searchParams.get('maxTri')) || DEFAULT_MAX_TRI));
+      const key = `${MODELS_ROOT}|${rel}|${maxTri}`;
+      try {
+        let buf = cacheGet(key);
+        if (!buf) {
+          const raw = loadStl(rel);
+          if (!raw) return send(res, 404, `Modello non trovato: ${rel}`);
+          buf = downsampleStl(raw, maxTri);
+          cacheSet(key, buf);
+        }
+        send(res, 200, buf, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': buf.length,
+          'Cache-Control': 'public, max-age=86400',
+        });
+      } catch (err) {
+        console.error('Errore modello', rel, err);
+        send(res, 500, 'Errore caricamento modello');
       }
-      send(res, 200, buf, {
-        'Content-Type': 'application/octet-stream',
-        'Content-Length': buf.length,
-        'Cache-Control': 'public, max-age=86400',
-      });
-    } catch (err) {
-      console.error('Errore modello', rel, err);
-      send(res, 500, 'Errore caricamento modello');
+      return;
     }
-    return;
-  }
 
-  // File statici del progetto
-  const rel = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
-  const abs = path.resolve(ROOT, rel);
-  if (!abs.startsWith(ROOT + path.sep) || abs.startsWith(MODELS_ROOT + path.sep)) {
-    return send(res, 403, 'Forbidden');
-  }
-  fs.stat(abs, (err, stat) => {
-    if (err || !stat.isFile()) return send(res, 404, 'Not found');
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': stat.size,
-      'Cache-Control': 'no-store',
+    // File statici del progetto
+    const rel = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
+    const abs = path.resolve(root, rel);
+    if (!abs.startsWith(root + path.sep) || abs.startsWith(MODELS_ROOT + path.sep)) {
+      return send(res, 403, 'Forbidden');
+    }
+    fs.stat(abs, (err, stat) => {
+      if (err || !stat.isFile()) return send(res, 404, 'Not found');
+      res.writeHead(200, {
+        'Content-Type': MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream',
+        'Content-Length': stat.size,
+        'Cache-Control': 'no-store',
+      });
+      fs.createReadStream(abs).pipe(res);
     });
-    fs.createReadStream(abs).pipe(res);
-  });
-});
+  };
+}
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Confrontation 5 → http://127.0.0.1:${PORT}`);
-  console.log(`Modelli 3D serviti da ${MODELS_ROOT}`);
-});
+export function setModelsRoot(dir) {
+  if (!dir) return MODELS_ROOT;
+  MODELS_ROOT = path.resolve(dir);
+  stlCache.clear();
+  return MODELS_ROOT;
+}
+
+export function getModelsRoot() {
+  return MODELS_ROOT;
+}
+
+export function createAppServer(opts = {}) {
+  if (opts.modelsRoot) setModelsRoot(opts.modelsRoot);
+  return http.createServer(createRequestHandler(opts));
+}
+
+export function startServer({ port = PORT, host = '127.0.0.1', root = ROOT, modelsRoot = null } = {}) {
+  const srv = createAppServer({ root, modelsRoot });
+  return new Promise((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(port, host, () => {
+      srv.off('error', reject);
+      const addr = srv.address();
+      const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+      resolve({
+        server: srv,
+        port: actualPort,
+        url: `http://${host}:${actualPort}`,
+        getModelsRoot,
+        setModelsRoot,
+        close: () => new Promise((res) => srv.close(() => res())),
+      });
+    });
+  });
+}
+
+// Avvio diretto da riga di comando: node server.mjs
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  startServer({ port: PORT }).then(({ url }) => {
+    console.log(`Confrontation 5 → ${url}`);
+    console.log(`Modelli 3D serviti da ${MODELS_ROOT}`);
+  });
+}

@@ -3,9 +3,59 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "electron/main.cjs",
   "description": "Simulatore 2D/3D di Confrontation 5 (regole C2015.2016) con IA evolutiva, tornei e statistiche",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "app": "electron .",
+    "dist": "electron-builder",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "build": {
+    "appId": "com.confrontation5.simulator",
+    "productName": "Confrontation 5",
+    "directories": {
+      "output": "dist",
+      "buildResources": "electron"
+    },
+    "files": [
+      "index.html",
+      "style.css",
+      "app.js",
+      "server.mjs",
+      "src/**/*",
+      "assets/**/*",
+      "vendor/**/*",
+      "electron/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.strategy-games",
+      "icon": "electron/icon.png",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "icon": "electron/icon.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "linux": {
+      "category": "Game",
+      "icon": "electron/icon.png",
+      "target": [
+        "AppImage"
+      ]
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   }
 }
