@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const MODELS_ROOT = path.resolve(process.env.MODELS_ROOT || path.join(ROOT, 'Modelli'));
 const PORT = Number(process.env.PORT || 8080);
-const DEFAULT_MAX_TRI = 30000;
+const DEFAULT_MAX_TRI = 150000;
 const MAX_STL_BYTES = 400 * 1024 * 1024;
 
 const MIME = {
@@ -98,32 +98,29 @@ function readZipEntry(zipPath, entryName) {
   }
 }
 
-// --- Downsampling deterministico di STL (campionamento uniforme sparso) ---
+// --- Decimazione STL senza buchi (Vertex Clustering su griglia 3D) ---
 function isAsciiStl(buf) {
   return buf.length >= 84 && buf.toString('ascii', 0, 16).toLowerCase().startsWith('solid')
     && buf.indexOf('facet normal', 0, 'ascii') >= 0 && buf.indexOf('facet normal', 0, 'ascii') < 4096;
 }
 
-function downsampleAsciiStl(buf, maxTri) {
+function asciiToBinaryStl(buf) {
   const NEEDLE = Buffer.from('facet normal');
   let count = 0;
   for (let p = buf.indexOf(NEEDLE); p >= 0; p = buf.indexOf(NEEDLE, p + 12)) count++;
-  if (count <= maxTri) return buf;
-  const step = Math.max(1, Math.floor(count / maxTri));
-  const out = Buffer.alloc(84 + maxTri * 50);
-  Buffer.from('Confrontation5 downsampled').copy(out, 0);
-  let n = 0, idx = 0;
-  for (let p = buf.indexOf(NEEDLE); p >= 0; p = buf.indexOf(NEEDLE, p + 12), idx++) {
-    const h = Math.imul(idx + 1, 2654435761) >>> 0;
-    if (h % step !== 0 || n >= maxTri) continue;
+  const out = Buffer.alloc(84 + count * 50);
+  Buffer.from('Confrontation5 binary').copy(out, 0);
+  let n = 0;
+  for (let p = buf.indexOf(NEEDLE); p >= 0; p = buf.indexOf(NEEDLE, p + 12)) {
     const nums = [];
     let q = p;
     for (let k = 0; k < 4 && q >= 0; k++) {
-      const v = buf.indexOf('vertex', q, 'ascii');
+      const v = buf.indexOf(k === 0 ? 'facet normal' : 'vertex', q, 'ascii');
       if (v < 0 || v - p > 600) break;
       const end = buf.indexOf('\n', v, 'ascii');
       const lineEnd = end < 0 ? v + 80 : end;
-      const parts = buf.toString('ascii', v + 6, lineEnd).trim().split(/\s+/);
+      const skip = k === 0 ? 12 : 6;
+      const parts = buf.toString('ascii', v + skip, lineEnd).trim().split(/\s+/);
       if (parts.length >= 3) nums.push(+parts[0], +parts[1], +parts[2]);
       q = lineEnd + 1;
     }
@@ -136,24 +133,108 @@ function downsampleAsciiStl(buf, maxTri) {
   return out.subarray(0, 84 + n * 50);
 }
 
+function clusterBinaryStl(buf, targetTri) {
+  const total = buf.readUInt32LE(80);
+  if (84 + total * 50 > buf.length || total <= targetTri) return buf;
+
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < total; i++) {
+    let o = 84 + i * 50 + 12;
+    for (let v = 0; v < 3; v++) {
+      const x = buf.readFloatLE(o), y = buf.readFloatLE(o + 4), z = buf.readFloatLE(o + 8);
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+      o += 12;
+    }
+  }
+  const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1e-6);
+
+  const runCluster = (G) => {
+    const inv = G / span;
+    const cellMap = new Map();
+    const sumX = [], sumY = [], sumZ = [], cnt = [];
+    const getCell = (x, y, z) => {
+      const ix = Math.min(G, Math.max(0, ((x - minX) * inv) | 0));
+      const iy = Math.min(G, Math.max(0, ((y - minY) * inv) | 0));
+      const iz = Math.min(G, Math.max(0, ((z - minZ) * inv) | 0));
+      const key = ix + (iy << 10) + (iz << 20);
+      let id = cellMap.get(key);
+      if (id === undefined) {
+        id = sumX.length;
+        cellMap.set(key, id);
+        sumX.push(x); sumY.push(y); sumZ.push(z); cnt.push(1);
+      } else {
+        sumX[id] += x; sumY[id] += y; sumZ[id] += z; cnt[id]++;
+      }
+      return id;
+    };
+
+    const triA = [], triB = [], triC = [];
+    const seen = new Set();
+    for (let i = 0; i < total; i++) {
+      const o = 84 + i * 50 + 12;
+      const c0 = getCell(buf.readFloatLE(o), buf.readFloatLE(o + 4), buf.readFloatLE(o + 8));
+      const c1 = getCell(buf.readFloatLE(o + 12), buf.readFloatLE(o + 16), buf.readFloatLE(o + 20));
+      const c2 = getCell(buf.readFloatLE(o + 24), buf.readFloatLE(o + 28), buf.readFloatLE(o + 32));
+      if (c0 === c1 || c1 === c2 || c2 === c0) continue;
+      // Chiave canonica ordinata (evita doppie facce sovrapposte preservando la topologia chiusa)
+      let a = c0, b = c1, c = c2;
+      if (a > b) { const t = a; a = b; b = t; }
+      if (b > c) { const t = b; b = c; c = t; }
+      if (a > b) { const t = a; a = b; b = t; }
+      const tKey = sumX.length < 131072 ? (a * 131072 + b) * 131072 + c : `${a},${b},${c}`;
+      if (seen.has(tKey)) continue;
+      seen.add(tKey);
+      triA.push(c0); triB.push(c1); triC.push(c2);
+    }
+    return { sumX, sumY, sumZ, cnt, triA, triB, triC };
+  };
+
+  let G = Math.max(20, Math.min(320, Math.round(Math.sqrt(targetTri * 0.16))));
+  let res = runCluster(G);
+  if (res.triA.length > targetTri * 1.35) {
+    G = Math.max(16, Math.round(G * Math.sqrt(targetTri / res.triA.length)));
+    res = runCluster(G);
+  }
+
+  const { sumX, sumY, sumZ, cnt, triA, triB, triC } = res;
+  const nCells = sumX.length;
+  const cx = new Float32Array(nCells), cy = new Float32Array(nCells), cz = new Float32Array(nCells);
+  for (let i = 0; i < nCells; i++) {
+    const k = 1 / cnt[i];
+    cx[i] = sumX[i] * k; cy[i] = sumY[i] * k; cz[i] = sumZ[i] * k;
+  }
+
+  const outN = triA.length;
+  const out = Buffer.alloc(84 + outN * 50);
+  Buffer.from('Confrontation5 clustered').copy(out, 0);
+  out.writeUInt32LE(outN, 80);
+  for (let i = 0; i < outN; i++) {
+    const a = triA[i], b = triB[i], c = triC[i];
+    const ax = cx[a], ay = cy[a], az = cz[a];
+    const bx = cx[b], by = cy[b], bz = cz[b];
+    const dx1 = bx - ax, dy1 = by - ay, dz1 = bz - az;
+    const dx2 = cx[c] - ax, dy2 = cy[c] - ay, dz2 = cz[c] - az;
+    let nx = dy1 * dz2 - dz1 * dy2;
+    let ny = dz1 * dx2 - dx1 * dz2;
+    let nz = dx1 * dy2 - dy1 * dx2;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    const o = 84 + i * 50;
+    out.writeFloatLE(nx, o); out.writeFloatLE(ny, o + 4); out.writeFloatLE(nz, o + 8);
+    out.writeFloatLE(ax, o + 12); out.writeFloatLE(ay, o + 16); out.writeFloatLE(az, o + 20);
+    out.writeFloatLE(bx, o + 24); out.writeFloatLE(by, o + 28); out.writeFloatLE(bz, o + 32);
+    out.writeFloatLE(cx[c], o + 36); out.writeFloatLE(cy[c], o + 40); out.writeFloatLE(cz[c], o + 44);
+  }
+  return out;
+}
+
 function downsampleStl(buf, maxTri) {
   if (buf.length < 84) return buf;
-  if (isAsciiStl(buf)) return downsampleAsciiStl(buf, maxTri);
-  const count = buf.readUInt32LE(80);
-  if (84 + count * 50 > buf.length || count <= maxTri) return buf;
-  const step = Math.max(1, Math.floor(count / maxTri));
-  // Permutazione moltiplicativa: distribuisce i campioni su tutto il file anche se i triangoli sono ordinati
-  const out = Buffer.alloc(84 + Math.min(count, maxTri) * 50);
-  buf.copy(out, 0, 0, 84);
-  let n = 0;
-  for (let i = 0; i < count && n < maxTri; i++) {
-    const h = Math.imul(i + 1, 2654435761) >>> 0;
-    if (h % step !== 0) continue;
-    buf.copy(out, 84 + n * 50, 84 + i * 50, 84 + (i + 1) * 50);
-    n++;
-  }
-  out.writeUInt32LE(n, 80);
-  return out.subarray(0, 84 + n * 50);
+  const bin = isAsciiStl(buf) ? asciiToBinaryStl(buf) : buf;
+  return clusterBinaryStl(bin, maxTri);
 }
 
 function loadStl(rel) {
@@ -189,7 +270,7 @@ const server = http.createServer((req, res) => {
     try { rel = decodeURIComponent(url.pathname.slice('/models/'.length)); }
     catch { return send(res, 400, 'Bad request'); }
     if (!rel) return send(res, 404, 'Not found');
-    const maxTri = Math.min(80000, Math.max(1000, Number(url.searchParams.get('maxTri')) || DEFAULT_MAX_TRI));
+    const maxTri = Math.min(500000, Math.max(1000, Number(url.searchParams.get('maxTri')) || DEFAULT_MAX_TRI));
     const key = `${rel}|${maxTri}`;
     try {
       let buf = cacheGet(key);

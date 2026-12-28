@@ -1,7 +1,7 @@
 // Parser STL (binario e ASCII) senza dipendenze: restituisce array tipizzati per Three.js.
 // I modelli STL di stampa 3D sono in millimetri con asse verticale Z.
 
-export function parseAsciiStl(text, maxTriangles = 60000) {
+export function parseAsciiStl(text, maxTriangles = 500000) {
   const positions = [];
   const normals = [];
   const lines = text.split(/\r?\n/);
@@ -34,7 +34,7 @@ export function parseAsciiStl(text, maxTriangles = 60000) {
   };
 }
 
-export function parseBinaryStl(buffer, maxTriangles = 60000) {
+export function parseBinaryStl(buffer, maxTriangles = 500000) {
   const dv = new DataView(buffer instanceof ArrayBuffer ? buffer : buffer.buffer, buffer.byteOffset ?? 0, buffer.byteLength ?? undefined);
   if (dv.byteLength < 84) throw new Error('STL binario troppo corto');
   const total = dv.getUint32(80, true);
@@ -59,7 +59,7 @@ export function parseBinaryStl(buffer, maxTriangles = 60000) {
   return { positions, normals, triangleCount: count, totalTriangles: total };
 }
 
-export function parseStl(buffer, maxTriangles = 60000) {
+export function parseStl(buffer, maxTriangles = 500000) {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   // Un STL binario ha 80 byte di header + uint32 contatore coerente con la lunghezza
   if (bytes.byteLength >= 84) {

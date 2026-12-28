@@ -17,14 +17,16 @@ function makeBinaryStl(triangles) {
   const buf = Buffer.alloc(84 + triangles * 50);
   buf.write('test stl', 0, 'ascii');
   buf.writeUInt32LE(triangles, 80);
+  const cols = Math.max(10, Math.ceil(Math.sqrt(triangles)));
   for (let i = 0; i < triangles; i++) {
     const o = 84 + i * 50;
+    const x = i % cols;
+    const y = Math.floor(i / cols);
+    const z = ((x + y) % 5) * 0.2;
     buf.writeFloatLE(0, o); buf.writeFloatLE(0, o + 4); buf.writeFloatLE(1, o + 8);
-    for (let v = 0; v < 3; v++) {
-      buf.writeFloatLE(i + v, o + 12 + v * 12);
-      buf.writeFloatLE(0, o + 16 + v * 12);
-      buf.writeFloatLE(0, o + 20 + v * 12);
-    }
+    buf.writeFloatLE(x, o + 12); buf.writeFloatLE(y, o + 16); buf.writeFloatLE(z, o + 20);
+    buf.writeFloatLE(x + 0.8, o + 24); buf.writeFloatLE(y, o + 28); buf.writeFloatLE(z, o + 32);
+    buf.writeFloatLE(x, o + 36); buf.writeFloatLE(y + 0.8, o + 40); buf.writeFloatLE(z + 0.1, o + 44);
   }
   return buf;
 }
@@ -112,7 +114,7 @@ test('parseBinaryStl campiona in modo deterministico', () => {
   assert.equal(a.triangleCount, 100);
   assert.equal(a.totalTriangles, 1000);
   assert.deepEqual([...a.positions], [...b.positions]);
-  assert.equal(a.positions[9], a.positions[0] + 10);
+  assert.equal(a.positions[9], 10);
 });
 
 test('parseStl legge STL ASCII', () => {
@@ -162,7 +164,7 @@ test('server.mjs serve catalogo, STL sciolti e voci ZIP con downsampling', async
   assert.equal(zipRes.status, 200);
   const zipBuf = await zipRes.arrayBuffer();
   const zipTri = parseStl(zipBuf).triangleCount;
-  assert.ok(zipTri > 1500 && zipTri <= 2000, `tri=${zipTri}`);
+  assert.ok(zipTri > 100 && zipTri <= 2700, `tri=${zipTri}`);
   assert.equal(new DataView(zipBuf).getUint32(80, true), zipTri);
 
   const looseUrl = `${base}/models/Pack/loose%20model.stl?maxTri=1200`;
@@ -172,7 +174,7 @@ test('server.mjs serve catalogo, STL sciolti e voci ZIP con downsampling', async
   assert.equal(r2.status, 200);
   const t1 = parseStl(await r1.arrayBuffer()).triangleCount;
   const t2 = parseStl(await r2.arrayBuffer()).triangleCount;
-  assert.ok(t1 > 900 && t1 <= 1200, `tri=${t1}`);
+  assert.ok(t1 > 100 && t1 <= 1600, `tri=${t1}`);
   assert.equal(t1, t2);
 
   assert.equal((await fetch(`${base}/models/non_esiste.stl`)).status, 404);
@@ -196,8 +198,20 @@ test('server.mjs serve STL reali da Modelli/', { skip: !HAS_MODELLI }, async (t)
   assert.ok(ready, 'server non avviato');
 
   const rel = catalog.units['acheron_chagall_l_affamato'].file.replace(/^Modelli\//, '');
-  const res = await fetch(`${base}/models/${rel.split('/').map(encodeURIComponent).join('/')}?maxTri=5000`);
+  const res = await fetch(`${base}/models/${rel.split('/').map(encodeURIComponent).join('/')}?maxTri=150000`);
   assert.equal(res.status, 200);
   const buf = await res.arrayBuffer();
-  assert.equal(parseStl(buf).triangleCount, 5000);
+  assert.equal(parseStl(buf).triangleCount, 43698);
+
+  // Centauro (110.420 triangoli): servito integro senza buchi
+  const centRel = catalog.units['sessair_centauro_keltois_1'].file.replace(/^Modelli\//, '');
+  const centRes = await fetch(`${base}/models/${centRel.split('/').map(encodeURIComponent).join('/')}?maxTri=150000`);
+  assert.equal(centRes.status, 200);
+  assert.equal(parseStl(await centRes.arrayBuffer()).triangleCount, 110420);
+
+  // Modello pesante (5M triangoli): decimato con vertex clustering sotto 150k triangoli senza buchi
+  const heavyRes = await fetch(`${base}/models/Custom/Cadwallon/jester%201.stl?maxTri=80000`);
+  assert.equal(heavyRes.status, 200);
+  const heavyTris = parseStl(await heavyRes.arrayBuffer()).triangleCount;
+  assert.ok(heavyTris > 30000 && heavyTris <= 110000, `heavyTris=${heavyTris}`);
 });

@@ -80,7 +80,7 @@ export class ModelRegistry {
     if (file.startsWith('http') || file.startsWith('./')) url = file;
     else if (isStl || file.startsWith('Modelli/')) {
       const rel = file.replace(/^Modelli\//, '');
-      url = `${STL_BASE}${rel.split('/').map(encodeURIComponent).join('/')}?maxTri=${this.catalog.stlOptions?.maxTriangles || 30000}`;
+      url = `${STL_BASE}${rel.split('/').map(encodeURIComponent).join('/')}?maxTri=${this.catalog.stlOptions?.maxTriangles || 150000}`;
     } else url = `${MODELS_DIR}${file}`;
 
     return {
@@ -104,7 +104,7 @@ export class ModelRegistry {
         const res = await fetch(url);
         if (!res.ok) return null;
         const buf = await res.arrayBuffer();
-        const { positions, normals, triangleCount } = parseStl(buf, 60000);
+        const { positions, normals, triangleCount } = parseStl(buf, 500000);
         if (!triangleCount) return null;
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -175,11 +175,18 @@ export class ModelRegistry {
       });
     }
 
-    // Normalizzazione su BoundingBox: centra XZ e poggia sulla basetta
+    // Normalizzazione su BoundingBox: allinea cavalleria alla basetta lunga, scala e poggia sulla basetta
     inst.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(inst);
+    let box = new THREE.Box3().setFromObject(inst);
     const size = new THREE.Vector3();
     box.getSize(size);
+
+    if (profile.base === 'Cavalleria' && spec.rotationY == null && size.x > size.z * 1.25) {
+      inst.rotation.y += Math.PI / 2;
+      inst.updateMatrixWorld(true);
+      box = new THREE.Box3().setFromObject(inst);
+      box.getSize(size);
+    }
 
     let factor = spec.scale ?? 1;
     const targetHeights = this.manifest.autoScaleToBase

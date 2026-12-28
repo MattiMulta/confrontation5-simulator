@@ -4,7 +4,7 @@
   "note": "Catalogo generato da scripts/build-model-catalog.mjs. I percorsi sono relativi a Modelli/; \"!\" indica una voce dentro uno ZIP.",
   "stlOptions": {
     "upAxis": "Z",
-    "maxTriangles": 40000,
+    "maxTriangles": 150000,
     "targetHeightsCm": {
       "Piccola": 3,
       "Media": 3.8,

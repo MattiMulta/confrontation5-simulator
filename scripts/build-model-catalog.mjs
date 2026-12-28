@@ -538,7 +538,7 @@ const catalog = {
   version: 1,
   source: 'Modelli/',
   note: 'Catalogo generato da scripts/build-model-catalog.mjs. I percorsi sono relativi a Modelli/; "!" indica una voce dentro uno ZIP.',
-  stlOptions: { upAxis: 'Z', maxTriangles: 40000, targetHeightsCm: { Piccola: 3.0, Media: 3.8, Grande: 5.6, 'Molto Grande': 7.8 } },
+  stlOptions: { upAxis: 'Z', maxTriangles: 150000, targetHeightsCm: { Piccola: 3.0, Media: 3.8, Grande: 5.6, 'Molto Grande': 7.8 } },
   models: models.map(m => ({ file: m.file, label: m.label, factions: m.factions })),
   units,
   factions,

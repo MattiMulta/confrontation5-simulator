@@ -4,7 +4,7 @@ Il renderer 3D usa automaticamente i modelli STL della libreria `Modelli/` per l
 
 ## Come funziona
 1. `stl-catalog.json` associa ogni unità (`id`) a un file STL in `Modelli/` (il simbolo `!` indica una voce dentro uno ZIP), con fallback per fazione + archetipo e per archetipo. È generato da `node scripts/build-model-catalog.mjs`.
-2. Avviando con `npm start` (`node server.mjs`), il percorso `/models/<file>` legge l'STL direttamente da `Modelli/` o dallo ZIP, senza estrarre i ~6,6 GB di archivi su disco, e campiona i mesh oltre 30.000 triangoli per mantenere il caricamento veloce.
+2. Avviando con `npm start` (`node server.mjs`), il percorso `/models/<file>` legge l'STL direttamente da `Modelli/` o dallo ZIP, senza estrarre i ~6,6 GB di archivi su disco, e decima tramite *vertex clustering* solo i mesh oltre 150.000 triangoli evitando buchi nella superficie.
 3. `src/render3d/stlParser.js` converte l'STL in `BufferGeometry` Three.js; `modelRegistry.js` ruota l'asse Z → Y (i file di stampa 3D sono Z-up), scala automaticamente l'altezza alla taglia regolamentare e appoggia la pedina sulla basetta.
 4. Finché il modello non è caricato viene mostrata la figuretta procedurale, usata anche come fallback se un file non è disponibile.
 
