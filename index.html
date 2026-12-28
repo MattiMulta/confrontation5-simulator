@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Confrontation 5 — Simulatore 2D / 3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <!-- Menu Iniziale -->
+  <section id="startScreen" class="start-screen">
+    <div class="start-card">
+      <div class="start-hero">
+        <div class="start-emblem">⚔</div>
+        <h1>Confrontation <span>5</span></h1>
+        <p class="start-sub">Simulatore Tattico Aarklash · Regolamento C2015.2016</p>
+      </div>
+
+      <div class="start-section-title">Scegli Modalità di Gioco</div>
+      <div id="startModes" class="start-modes">
+        <button class="mode-card selected" data-mode="vs-ai">
+          <div class="mode-ico">🤖</div>
+          <div class="mode-name">Tu vs IA</div>
+          <div class="mode-desc">Sfida l'Armata B su 4 livelli: Facile, Normale, Difficile, Impossibile.</div>
+        </button>
+        <button class="mode-card" data-mode="vs-learning">
+          <div class="mode-ico">🧠</div>
+          <div class="mode-name">IA Evolutiva</div>
+          <div class="mode-desc">IA locale che apprende e migliora partita dopo partita (<span id="startRatingBadge">Rating 1000</span>).</div>
+        </button>
+        <button class="mode-card" data-mode="local">
+          <div class="mode-ico">👥</div>
+          <div class="mode-name">2 Giocatori</div>
+          <div class="mode-desc">Partita locale hotseat controllando entrambe le armate sullo stesso schermo.</div>
+        </button>
+        <button class="mode-card" data-mode="auto">
+          <div class="mode-ico">▶</div>
+          <div class="mode-name">Partita Automatica</div>
+          <div class="mode-desc">Osserva due eserciti affrontarsi automaticamente sul tavolo 3D.</div>
+        </button>
+      </div>
+
+      <div class="start-section-title">Configura Battaglia</div>
+      <div class="start-grid">
+        <label class="field"><span>Armate Preset</span>
+          <select id="startPresetSelect"></select>
+        </label>
+        <label class="field"><span>Terreno</span>
+          <select id="startTerrainSelect"></select>
+        </label>
+        <label class="field"><span>Scenario</span>
+          <select id="startScenarioSelect"></select>
+        </label>
+        <label class="field"><span>Difficoltà IA</span>
+          <select id="startDifficultySelect">
+            <option value="facile">Facile</option>
+            <option value="normale" selected>Normale</option>
+            <option value="difficile">Difficile</option>
+            <option value="impossibile">Impossibile</option>
+          </select>
+        </label>
+        <label class="field"><span>Vista Campo</span>
+          <select id="startViewSelect">
+            <option value="3d" selected>3D (Three.js)</option>
+            <option value="2d">2D (Tattica dall'alto)</option>
+          </select>
+        </label>
+        <div class="field"><span>Lista Personalizzata</span>
+          <div class="menu-split">
+            <button id="startGeneratorBtn" class="secondary">✨ Generatore</button>
+            <button id="startBuilderBtn">⚙ Costruttore</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="start-actions">
+        <button id="startPlayBtn" class="primary start-cta">⚔ Scendi in Campo</button>
+        <button id="startContinueBtn" class="secondary">📂 Continua Partita Salvata</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Interfaccia Partita -->
+  <div id="gameShell" class="hidden">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">⚔</div>
+      <div>
+        <h1>Confrontation <span>5</span></h1>
+        <div class="brand-sub">Simulatore Tattico C2015.2016</div>
+      </div>
+    </div>
+
+    <div class="quick-bar">
+      <button id="homeBtn" class="pill">🏠 Menu</button>
+      <button id="viewToggleBtn" class="pill primary">Vista: 3D</button>
+      <button id="newGameBtn" class="pill">↻ Nuova partita</button>
+      <button id="autoBtn" class="pill secondary">▶ Partita automatica</button>
+      <button id="menuToggleBtn" class="pill">☰ Setup ▸</button>
+    </div>
+  </header>
+
+  <nav id="setupMenu" class="setup-menu hidden">
+    <div class="menu-group">
+      <div class="menu-title">Armate</div>
+      <div class="menu-row">
+        <label class="field"><span>Preset</span>
+          <select id="presetSelect"></select>
+        </label>
+        <div class="menu-split">
+          <button id="generatorBtn" class="secondary">✨ Generatore</button>
+          <button id="builderBtn">⚙ Costruttore</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="menu-group">
+      <div class="menu-title">Campo &amp; Scenario</div>
+      <div class="menu-row">
+        <label class="field"><span>Terreno</span>
+          <select id="terrainSelect"></select>
+        </label>
+        <label class="field"><span>Scenario</span>
+          <select id="scenarioSelect"></select>
+        </label>
+      </div>
+    </div>
+
+    <div class="menu-group">
+      <div class="menu-title">Modalità &amp; IA</div>
+      <div class="menu-row">
+        <label class="field"><span>Modalità</span>
+          <select id="modeSelect">
+            <option value="vs-ai" selected>Tu vs IA (Livelli fissi)</option>
+            <option value="vs-learning">Tu vs IA Evolutiva (Apprende)</option>
+            <option value="local">2 Giocatori (Locale)</option>
+          </select>
+        </label>
+        <div class="menu-split">
+          <label class="field"><span>Difficoltà</span>
+            <select id="difficultySelect">
+              <option value="facile">Facile</option>
+              <option value="normale" selected>Normale</option>
+              <option value="difficile">Difficile</option>
+              <option value="impossibile">Impossibile</option>
+            </select>
+          </label>
+          <label class="field seed-field"><span>Seme</span>
+            <input id="seedInput" type="number" placeholder="casuale" />
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div class="menu-group">
+      <div class="menu-title">Vista 3D &amp; Partita</div>
+      <div class="menu-row">
+        <div class="menu-split">
+          <label class="field"><span>Camera</span>
+            <select id="camPresetSelect" title="Inquadratura 3D">
+              <option value="default">Standard</option>
+              <option value="top">Dall'alto</option>
+              <option value="sideA">Lato A</option>
+            </select>
+          </label>
+          <button id="reload3dBtn" title="Ricarica manifest e file .glb da assets/models/">↻ Modelli</button>
+        </div>
+        <div class="menu-split">
+          <button id="saveGameBtn" title="Salva partita nel browser">💾 Salva</button>
+          <button id="loadGameBtn" title="Ripristina partita salvata">📂 Carica</button>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <main>
+    <section class="board-col">
+      <div class="status-bar">
+        <div id="turnInfo" class="turn-info">Turno 1 — Schieramento</div>
+        <div id="deckInfo" class="deck-info"></div>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="board" width="480" height="960" class="hidden"></canvas>
+        <div id="board3d" class="board3d"></div>
+      </div>
+      <div class="hint" id="hint">Trascina le basi per schierare, quindi premi «Calcola Tattica».</div>
+    </section>
+
+    <aside class="panel-col">
+      <div class="card phase-card">
+        <h2>Fasi &amp; Azioni</h2>
+        <div id="phaseControls" class="btn-row"></div>
+        <div id="actionControls" class="btn-row"></div>
+        <div id="mysticBox" class="combat-box hidden"></div>
+        <div id="combatControls" class="combat-box hidden"></div>
+      </div>
+
+      <div id="learningCard" class="card hidden">
+        <h2>🧠 IA Evolutiva (Apprendimento Locale)</h2>
+        <div id="learningInfo" class="selected-info"></div>
+      </div>
+
+      <div class="card selected-card">
+        <h2>Selezione</h2>
+        <div id="selectedInfo" class="selected-info">Clicca un modello sul campo.</div>
+      </div>
+
+      <div class="card armies-card">
+        <h2>Carte &amp; Eserciti</h2>
+        <div id="armiesInfo" class="armies-info"></div>
+      </div>
+
+      <div class="card log-card">
+        <h2>Registro di gioco</h2>
+        <div id="log" class="log"></div>
+      </div>
+    </aside>
+  </main>
+
+  </div><!-- /#gameShell -->
+
+  <div id="builderModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Costruttore d'Armate C5</h2>
+        <div class="modal-top-right">
+          <label>Formato
+            <select id="formatSelect">
+              <option value="100">100 PA (Demo)</option>
+              <option value="200" selected>200 PA</option>
+              <option value="400">400 PA</option>
+              <option value="600">600 PA</option>
+              <option value="800">800 PA</option>
+            </select>
+          </label>
+          <button id="builderSaveBtn">💾 Salva liste</button>
+          <button id="builderLoadBtn">📂 Carica salvate</button>
+          <button id="builderExportBtn">⬇ JSON</button>
+          <button id="builderImportBtn">⬆ Importa</button>
+          <button id="builderApplyBtn" class="primary">Applica e inizia partita</button>
+          <button id="builderCloseBtn">Chiudi</button>
+        </div>
+      </div>
+      <div id="builderBody" class="builder-body"></div>
+    </div>
+  </div>
+
+  <!-- Generatore Guidato di Armate -->
+  <div id="generatorModal" class="modal hidden">
+    <div class="modal-card gen-modal">
+      <div class="modal-head">
+        <h2>✨ Generatore Guidato di Armate</h2>
+        <div class="modal-top-right">
+          <button id="genCloseBtn">Chiudi</button>
+        </div>
+      </div>
+      <div class="gen-layout">
+        <div id="genQuestions" class="gen-questions"></div>
+        <div class="gen-preview">
+          <div class="menu-title">Armate Generate</div>
+          <div id="genResult" class="gen-result">Rispondi alle domande e premi «Genera Armata».</div>
+          <div class="btn-row" style="margin-top:auto;">
+            <button id="genRunBtn" class="secondary">🎲 Genera / Rigenera</button>
+            <button id="genEditBtn" disabled>⚙ Rifinisci nel Costruttore</button>
+            <button id="genPlayBtn" class="primary" disabled>⚔ Usa e Scendi in Campo</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

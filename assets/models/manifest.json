@@ -1,0 +1,28 @@
+{
+  "autoProbeById": false,
+  "autoScaleToBase": true,
+  "targetHeightsCm": {
+    "Piccola": 3.0,
+    "Media": 3.8,
+    "Grande": 5.6,
+    "Molto Grande": 7.8
+  },
+  "units": {
+    "wolfen_kaeliss_il_silenzioso_urlante": {
+      "file": "",
+      "scale": 1.0,
+      "rotationY": 0,
+      "yOffset": 0
+    }
+  },
+  "archetypes": {
+    "Cavalleria": "",
+    "Creatura Grande": "",
+    "Creatura": "",
+    "Mago": "",
+    "Fedele": "",
+    "Tiratore": "",
+    "Fanteria": ""
+  },
+  "factions": {}
+}

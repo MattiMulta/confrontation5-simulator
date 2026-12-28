@@ -1,0 +1,11 @@
+{
+  "name": "confrontation5-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Simulatore 2D di Confrontation 5 (regole C2015.2016)",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node --test test/*.test.js"
+  }
+}
