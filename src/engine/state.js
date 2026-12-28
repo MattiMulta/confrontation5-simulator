@@ -1,6 +1,7 @@
 import { BASE_DIMS, TABLE } from './rules.js';
 import { resolveTerrain } from './terrain.js';
 import { resolveScenario, selectGeneralUid } from './scenarios.js';
+import { positionFree, nudgeFree } from './geometry.js';
 
 export function parseAbilities(text = '') {
   const s = text || '';
@@ -134,18 +135,19 @@ export function createModel(profile, side, cardId, index, pos) {
 }
 
 export function defaultDeployment(side, count, cardIndex, cardsPerSide) {
-  const dims = 2.5;
-  const cols = Math.min(6, Math.max(2, Math.ceil(Math.sqrt(count * 2))));
+  const cols = Math.min(8, Math.max(2, Math.ceil(Math.sqrt(count * 2))));
   const rowStart = side === 0 ? 10 : TABLE.height - 10;
   const rowDir = side === 0 ? 1 : -1;
-  const perRow = cols;
-  const groupOffset = (cardIndex % 3) * 2 * cols;
+  const spacing = 5.5;
+  const laneCols = Math.max(2, Math.floor((TABLE.width - 12) / spacing));
+  const startCol = (cardIndex * Math.max(cols, 3)) % laneCols;
+  const bandRow = Math.floor((cardIndex * Math.max(cols, 3)) / laneCols) * 2;
   const positions = [];
   for (let i = 0; i < count; i++) {
-    const col = (groupOffset + i) % perRow;
-    const row = Math.floor((groupOffset + i) / perRow);
-    const x = -TABLE.width / 2 + 8 + col * 5.5 + (side === 1 ? 1.5 : 0);
-    const y = rowStart + rowDir * row * 5.5;
+    const col = (startCol + (i % cols)) % laneCols;
+    const row = bandRow + Math.floor(i / cols) + Math.floor((startCol + (i % cols)) / laneCols);
+    const x = -TABLE.width / 2 + 6 + col * spacing + (side === 1 ? 1.5 : 0);
+    const y = rowStart + rowDir * row * spacing;
     positions.push({ x, y: Math.min(TABLE.height - 3, Math.max(3, y)) });
   }
   return positions;
@@ -202,6 +204,19 @@ export function createGame({ armies, units, seed = null, terrain = 'vuoto', scen
         const m = createModel(profile, side, cardId, i, positions[i] || defaultDeployment(side, 1, idx, 1)[0]);
         m.spells = entry.spells || [];
         m.miracles = entry.miracles || [];
+        if (!entry.positions) {
+          const bounds = {
+            minX: -TABLE.width / 2 + m.w / 2 + 0.1,
+            maxX: TABLE.width / 2 - m.w / 2 - 0.1,
+            minY: side === 0 ? m.h / 2 + 0.5 : 90 + m.h / 2,
+            maxY: side === 0 ? 30 - m.h / 2 : TABLE.height - m.h / 2 - 0.5,
+          };
+          if (!positionFree(m.x, m.y, m, state.models, 0.05, state.terrain, bounds)) {
+            const free = nudgeFree(m, state.models, state.terrain, bounds, 28)
+              || nudgeFree(m, state.models, state.terrain, null, 28);
+            if (free) { m.x = free.x; m.y = free.y; }
+          }
+        }
         state.models.push(m);
         uids.push(m.uid);
       }

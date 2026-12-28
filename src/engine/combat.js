@@ -1,7 +1,7 @@
 import { effectiveStat, rollModifier, roundHalfUpToHalf, consumeResolute } from './rules.js';
 import { statTest, opposedTest } from './dice.js';
 import { woundRoll, toxicWoundRoll, applyWounds } from './wound.js';
-import { baseDistance, inContact, moveToward, findContactPosition, setFacing } from './geometry.js';
+import { baseDistance, inContact, moveToward, findContactPosition, setFacing, positionFree, nudgeFree } from './geometry.js';
 import { log, aliveModels, modelByUid } from './state.js';
 import { short, isFree, enemiesInContact, courageTest } from './actions.js';
 
@@ -297,12 +297,17 @@ export function executePursuit(state, model, opts = {}) {
   if (opts.choosePursuit && !opts.choosePursuit(state, model, best)) return null;
   const dist = roundHalfUpToHalf(effectiveStat(model, 'mov') / 2);
   if (baseDistance(model, best) <= dist + 2.5) {
-    const contact = findContactPosition(model, best, dist, aliveModels(state).filter(m => m.uid !== model.uid), {
+    const others = aliveModels(state).filter(m => m.uid !== model.uid);
+    const contact = findContactPosition(model, best, dist, others, {
       terrain: state.terrain,
     });
     if (contact && inContact({ ...model, x: contact.x, y: contact.y }, best, 0.4)) {
       model.x = contact.x; model.y = contact.y;
       setFacing(model, Math.atan2(best.y - model.y, best.x - model.x));
+      if (!positionFree(model.x, model.y, model, others, 0.05, state.terrain)) {
+        const free = nudgeFree(model, others, state.terrain, null, 1.5);
+        if (free) { model.x = free.x; model.y = free.y; }
+      }
       model.pursuitsDone = (model.pursuitsDone || 0) + 1;
       model.hasPursued = true;
       if (model.abilities?.brutal && !best.abilities?.irremovable) {

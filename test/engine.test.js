@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { openDie, statTest, opposedTest, roll2d6 } from '../src/engine/dice.js';
 import { WOUND_TABLE, effectiveStat, woundPenalty, roundHalfUpToHalf } from '../src/engine/rules.js';
 import { woundRoll, woundForce, woundResistance, applyWounds } from '../src/engine/wound.js';
-import { rectsOverlap, inContact, lineOfSight, moveToward, findContactPosition } from '../src/engine/geometry.js';
+import { rectsOverlap, rectOf, inContact, lineOfSight, moveToward, findContactPosition, moveByDrag, setFacing, positionFree } from '../src/engine/geometry.js';
 import { createGame, modelByUid, aliveModels, cardRemaining, cardModels } from '../src/engine/state.js';
 import { createModel } from '../src/engine/state.js';
 import { effectiveCommand } from '../src/engine/command.js';
@@ -298,4 +298,59 @@ test('abilità speciali: Ossoduro, Vulnerabile, Posseduto, Audacia, Rigenerazion
   st.rng = seq(5, 6, 3); // due successi >= 5 -> cura 2 ferite, poi dadi tattica 3
   endMystic(st);
   assert.equal(z.wounds, 0);
+});
+
+test('fisica dei corpi: nessuna sovrapposizione in schieramento, drag, rotazione cavalleria e carica', () => {
+  // 1. Schieramento con 5+ carte e terreno rovine: nessuna coppia si sovrappone
+  const manyEntries = UNITS.slice(0, 6).map(u => ({ profileId: u.id, count: 3 }));
+  const st = createGame({
+    armies: [
+      { name: 'A', faction: UNITS[0].faction, entries: manyEntries },
+      { name: 'B', faction: UNITS[0].faction, entries: manyEntries },
+    ],
+    units: UNITS,
+    terrain: 'rovine',
+    seed: 11,
+  });
+  for (let i = 0; i < st.models.length; i++) {
+    for (let j = i + 1; j < st.models.length; j++) {
+      assert.equal(
+        rectsOverlap(rectOf(st.models[i], -0.02), rectOf(st.models[j], 0.02)),
+        false,
+        `Sovrapposizione iniziale tra ${st.models[i].uid} e ${st.models[j].uid}`,
+      );
+    }
+  }
+
+  // 2. Drag: non attraversa un altro modello né esce dalla zona, e scivola attorno all'ostacolo
+  const cavProfile = UNITS.find(u => u.base === 'Cavalleria') || { ...UNITS[0], base: 'Cavalleria', size: 'Grande' };
+  const a = createModel(UNITS[0], 0, 'c0', 0, { x: 0, y: 10 });
+  const b = createModel(UNITS[0], 0, 'c1', 0, { x: 0, y: 16 });
+  const dragged = moveByDrag(a, 0, 22, [b], [], { minY: 2, maxY: 30 });
+  assert.equal(rectsOverlap(rectOf({ ...a, ...dragged }, -0.01), rectOf(b, 0.01)), false);
+  assert.ok(dragged.y <= b.y - b.h / 2 - a.h / 2 + 0.05);
+
+  // Drag laterale leggermente sfalsato: scivola oltre b senza attraversarlo
+  const slid = moveByDrag(a, 4, 22, [b], [], { minY: 2, maxY: 30 });
+  assert.equal(rectsOverlap(rectOf({ ...a, ...slid }, -0.01), rectOf(b, 0.01)), false);
+
+  // 3. Cavalleria: setFacing mantiene w/h coerenti con state.js e scene3d.js
+  const cav = createModel(cavProfile, 0, 'cav', 0, { x: 0, y: 20 });
+  assert.equal(cav.w, 2.5);
+  assert.equal(cav.h, 5.0);
+  setFacing(cav, Math.PI / 2);
+  assert.equal(cav.w, 2.5);
+  assert.equal(cav.h, 5.0);
+  setFacing(cav, 0);
+  assert.equal(cav.w, 5.0);
+  assert.equal(cav.h, 2.5);
+
+  // 4. Carica non attraversa un muro di modelli per atterrare dietro senza spazio
+  const att = createModel(UNITS[0], 0, 'att', 0, { x: 0, y: 40 });
+  const tgt = createModel(UNITS[0], 1, 'tgt', 0, { x: 0, y: 50 });
+  const wall = [-3, 0, 3].map((wx, k) => createModel(UNITS[0], 1, `w${k}`, 0, { x: wx, y: 45 }));
+  const contact = findContactPosition(att, tgt, 12, [tgt, ...wall], {});
+  if (contact) {
+    assert.equal(positionFree(contact.x, contact.y, att, [tgt, ...wall]), true);
+  }
 });

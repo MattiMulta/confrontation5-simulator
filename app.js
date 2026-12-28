@@ -15,7 +15,7 @@ import {
   engageTargets, effectiveCor, effectiveDis, changeAltitude, activateResolute,
   spendConcentration, rollMutagen, spendMutagen, spendAuthority,
 } from './src/engine/actions.js';
-import { insideTable, baseDistance, lineOfSight } from './src/engine/geometry.js';
+import { baseDistance, lineOfSight, moveByDrag } from './src/engine/geometry.js';
 import {
   splitMelees, resolveCombat, resolveCombatPhase, combatDiceCount, defaultAllocation,
   startInteractiveCombat, advanceToNextAttack, stepInteractiveAttack, stepInteractivePursuit,
@@ -923,12 +923,14 @@ function handleBoardClick({ m, x, y }) {
 
 function handleDeployDrag(uid, x, y) {
   const m = modelByUid(state, uid);
-  if (m && insideTable(x, y, m)) {
-    const maxY = m.abilities?.scouting ? (m.side === 0 ? 88 : 118) : (m.side === 0 ? 30 : 118);
-    const minY = m.abilities?.scouting ? (m.side === 0 ? 2 : 32) : (m.side === 0 ? 2 : 90);
-    m.x = x; m.y = Math.min(maxY, Math.max(minY, y));
-    draw();
-  }
+  if (!m) return;
+  const minY = m.abilities?.scouting ? (m.side === 0 ? 2 : 32) : (m.side === 0 ? 2 : 90);
+  const maxY = m.abilities?.scouting ? (m.side === 0 ? 88 : 118) : (m.side === 0 ? 30 : 118);
+  const others = aliveModels(state).filter(o => o.uid !== m.uid);
+  const next = moveByDrag(m, x, y, others, state.terrain, { minY, maxY });
+  m.x = next.x;
+  m.y = next.y;
+  draw();
 }
 
 canvas.addEventListener('pointerdown', ev => {

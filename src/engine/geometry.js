@@ -124,17 +124,128 @@ export function insideTable(x, y, m, margin = 0.05) {
     && y + m.h / 2 <= TABLE.height - margin;
 }
 
-function positionFree(x, y, m, obstacles, margin = 0.05, terrain = []) {
+export function dimensionsForFacing(model, angleRad) {
+  if (model.profile?.base === 'Cavalleria') {
+    const rotated = Math.abs(Math.cos(angleRad)) > Math.abs(Math.sin(angleRad));
+    return {
+      w: rotated ? (model.h0 || model.h) : (model.w0 || model.w),
+      h: rotated ? (model.w0 || model.w) : (model.h0 || model.h),
+    };
+  }
+  return { w: model.w, h: model.h };
+}
+
+export function positionFree(x, y, m, obstacles = [], margin = 0.05, terrain = [], bounds = null) {
   const probe = { ...m, x, y };
   if (!insideTable(x, y, probe, margin)) return false;
+  if (bounds) {
+    if (bounds.minX != null && x < bounds.minX) return false;
+    if (bounds.maxX != null && x > bounds.maxX) return false;
+    if (bounds.minY != null && y < bounds.minY) return false;
+    if (bounds.maxY != null && y > bounds.maxY) return false;
+  }
+  const mAlt = m.altitude || 0;
   for (const o of obstacles) {
     if (o.uid === m.uid || !o.alive) continue;
-    if (rectsOverlap(rectOf(probe, -0.02), rectOf(o, 0.02))) return false;
+    if ((o.altitude || 0) !== mAlt) continue;
+    if (rectsOverlap(rectOf(probe, -0.01), rectOf(o, 0.01))) return false;
   }
-  for (const t of terrain) {
-    if (!t.blocksMove) continue;
-    const tr = { x0: t.x - t.w / 2, x1: t.x + t.w / 2, y0: t.y - t.h / 2, y1: t.y + t.h / 2 };
-    if (rectsOverlap(rectOf(probe, -0.02), tr)) return false;
+  if (mAlt < 2) {
+    for (const t of terrain) {
+      if (!t.blocksMove) continue;
+      const tr = { x0: t.x - t.w / 2, x1: t.x + t.w / 2, y0: t.y - t.h / 2, y1: t.y + t.h / 2 };
+      if (rectsOverlap(rectOf(probe, -0.01), tr)) return false;
+    }
+  }
+  return true;
+}
+
+// Trova la posizione libera più vicina se un corpo è sovrapposto o fuori dai limiti
+export function nudgeFree(model, obstacles = [], terrain = [], bounds = null, maxRadius = 18) {
+  const clamp = (v, lo, hi) => (lo != null && v < lo ? lo : hi != null && v > hi ? hi : v);
+  const bx = clamp(model.x, bounds?.minX, bounds?.maxX);
+  const by = clamp(model.y, bounds?.minY, bounds?.maxY);
+  if (positionFree(bx, by, model, obstacles, 0.05, terrain, bounds)) return { x: bx, y: by };
+  for (let r = 0.25; r <= maxRadius; r += 0.35) {
+    const steps = r < 2 ? 12 : 20;
+    for (let k = 0; k < steps; k++) {
+      const a = (k / steps) * Math.PI * 2;
+      const cx = clamp(bx + Math.cos(a) * r, bounds?.minX, bounds?.maxX);
+      const cy = clamp(by + Math.sin(a) * r, bounds?.minY, bounds?.maxY);
+      if (positionFree(cx, cy, model, obstacles, 0.05, terrain, bounds)) return { x: cx, y: cy };
+    }
+  }
+  return null;
+}
+
+// Trascinamento continuo con collisione e scivolamento lungo ostacoli/basi (niente attraversamento)
+export function moveByDrag(model, targetX, targetY, obstacles = [], terrain = [], bounds = null) {
+  const clamp = (v, lo, hi) => (lo != null && v < lo ? lo : hi != null && v > hi ? hi : v);
+  const minX = Math.max(-TABLE.width / 2 + model.w / 2 + 0.05, bounds?.minX ?? -Infinity);
+  const maxX = Math.min(TABLE.width / 2 - model.w / 2 - 0.05, bounds?.maxX ?? Infinity);
+  const minY = Math.max(model.h / 2 + 0.05, bounds?.minY ?? -Infinity);
+  const maxY = Math.min(TABLE.height - model.h / 2 - 0.05, bounds?.maxY ?? Infinity);
+  const effBounds = { minX, maxX, minY, maxY };
+
+  let curX = model.x, curY = model.y;
+  if (!positionFree(curX, curY, model, obstacles, 0.05, terrain, effBounds)) {
+    const resolved = nudgeFree(model, obstacles, terrain, effBounds, 12);
+    if (resolved) { curX = resolved.x; curY = resolved.y; }
+  }
+
+  const destX = clamp(targetX, minX, maxX);
+  const destY = clamp(targetY, minY, maxY);
+  const totalDist = Math.hypot(destX - curX, destY - curY);
+  if (totalDist < 1e-4) return { x: curX, y: curY };
+
+  const steps = Math.min(240, Math.max(1, Math.ceil(totalDist / 0.35)));
+  const dx = (destX - curX) / steps;
+  const dy = (destY - curY) / steps;
+
+  for (let i = 0; i < steps; i++) {
+    const nx = curX + dx;
+    const ny = curY + dy;
+    if (positionFree(nx, ny, model, obstacles, 0.05, terrain, effBounds)) {
+      curX = nx; curY = ny;
+      continue;
+    }
+    // Scivolamento sugli assi X/Y o deviazione angolare
+    const stepLen = Math.hypot(dx, dy);
+    const canX = Math.abs(dx) > 1e-4 && positionFree(nx, curY, model, obstacles, 0.05, terrain, effBounds);
+    const canY = Math.abs(dy) > 1e-4 && positionFree(curX, ny, model, obstacles, 0.05, terrain, effBounds);
+    if (canX && canY) {
+      if (Math.abs(dx) >= Math.abs(dy)) curX = nx;
+      else curY = ny;
+    } else if (canX) {
+      curX = nx;
+    } else if (canY) {
+      curY = ny;
+    } else {
+      const ang = Math.atan2(dy, dx);
+      let slid = false;
+      for (const off of [0.45, -0.45, 0.9, -0.9, 1.3, -1.3]) {
+        const sx = clamp(curX + Math.cos(ang + off) * stepLen, minX, maxX);
+        const sy = clamp(curY + Math.sin(ang + off) * stepLen, minY, maxY);
+        if (positionFree(sx, sy, model, obstacles, 0.05, terrain, effBounds)) {
+          curX = sx; curY = sy;
+          slid = true;
+          break;
+        }
+      }
+      if (!slid) break;
+    }
+  }
+  return { x: curX, y: curY };
+}
+
+export function segmentClear(model, dest, obstacles = [], terrain = []) {
+  const dist = Math.hypot(dest.x - model.x, dest.y - model.y);
+  const steps = Math.max(1, Math.ceil(dist / 0.6));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const x = model.x + (dest.x - model.x) * t;
+    const y = model.y + (dest.y - model.y) * t;
+    if (!positionFree(x, y, model, obstacles, 0.05, terrain)) return false;
   }
   return true;
 }
@@ -147,7 +258,7 @@ export function moveToward(model, dest, maxDist, obstacles = [], {
   step = 0.35,
 } = {}) {
   const alt = model.altitude || 0;
-  const effObstacles = alt >= 1 ? obstacles.filter(o => (o.altitude || 0) === alt) : obstacles;
+  const effObstacles = obstacles.filter(o => (o.altitude || 0) === alt);
   const effTerrain = alt >= 2 ? [] : terrain;
   let x = model.x, y = model.y, traveled = 0;
   const blocked = () => {
@@ -192,30 +303,33 @@ export function findContactPosition(attacker, target, maxDist, obstacles = [], {
   terrain = [],
 } = {}) {
   const tAlt = target.altitude || 0;
-  const effObstacles = tAlt >= 1 ? obstacles.filter(o => (o.altitude || 0) === tAlt) : obstacles;
+  const effObstacles = obstacles.filter(o => (o.altitude || 0) === tAlt);
   const effTerrain = tAlt >= 2 ? [] : terrain;
   const gap = 0.08;
   const candidates = [];
-  const halfA = { w: attacker.w / 2, h: attacker.h / 2 };
   const halfT = { w: target.w / 2, h: target.h / 2 };
   const sideOffsets = [
-    { axis: 'x', sign: -1, baseX: target.x - halfT.w - halfA.w - gap },
-    { axis: 'x', sign: 1,  baseX: target.x + halfT.w + halfA.w + gap },
-    { axis: 'y', sign: -1, baseY: target.y - halfT.h - halfA.h - gap },
-    { axis: 'y', sign: 1,  baseY: target.y + halfT.h + halfA.h + gap },
+    { axis: 'x', sign: -1, angle: 0 },
+    { axis: 'x', sign: 1,  angle: Math.PI },
+    { axis: 'y', sign: -1, angle: Math.PI / 2 },
+    { axis: 'y', sign: 1,  angle: -Math.PI / 2 },
   ];
   for (const s of sideOffsets) {
+    const dims = dimensionsForFacing(attacker, s.angle);
+    const halfA = { w: dims.w / 2, h: dims.h / 2 };
     if (s.axis === 'x') {
+      const baseX = target.x + s.sign * (halfT.w + halfA.w + gap);
       const span = halfT.h * 1.6;
       for (let k = -6; k <= 6; k++) {
         const y = target.y + (k / 6) * span;
-        candidates.push({ x: s.baseX, y, side: s.sign < 0 ? 'left' : 'right' });
+        candidates.push({ x: baseX, y, side: s.sign < 0 ? 'left' : 'right', w: dims.w, h: dims.h });
       }
     } else {
+      const baseY = target.y + s.sign * (halfT.h + halfA.h + gap);
       const span = halfT.w * 1.6;
       for (let k = -6; k <= 6; k++) {
         const x = target.x + (k / 6) * span;
-        candidates.push({ x, y: s.baseY, side: s.sign < 0 ? 'bottom' : 'top' });
+        candidates.push({ x, y: baseY, side: s.sign < 0 ? 'bottom' : 'top', w: dims.w, h: dims.h });
       }
     }
   }
@@ -231,26 +345,34 @@ export function findContactPosition(attacker, target, maxDist, obstacles = [], {
   for (const c of candidates) {
     const d = Math.hypot(c.x - attacker.x, c.y - attacker.y);
     if (d > maxDist + 0.15) continue;
-    const probe = { ...attacker, x: c.x, y: c.y, altitude: tAlt };
+    const probe = { ...attacker, x: c.x, y: c.y, w: c.w, h: c.h, altitude: tAlt };
     if (!inContact(probe, target, 0.25)) continue;
     if (!positionFree(c.x, c.y, probe, effObstacles, 0.05, effTerrain)) continue;
+    if (!segmentClear({ ...attacker, altitude: tAlt }, c, effObstacles, effTerrain)) {
+      const path = moveToward({ ...attacker, altitude: tAlt }, c, maxDist + 0.15, effObstacles, {
+        terrain: effTerrain,
+        step: 0.65,
+      });
+      if (Math.hypot(path.x - c.x, path.y - c.y) > 1.2) continue;
+    }
     return { x: c.x, y: c.y, side: c.side, distance: d };
   }
-  // Se non si trova contatto libero, avvicinarsi il più possibile
-  const ang = Math.atan2(target.y - attacker.y, target.x - attacker.x);
-  const d = Math.max(0, maxDist - halfA.w);
-  const x = target.x - Math.cos(ang) * (halfT.w + halfA.w + gap + d * 0.15);
-  const y = target.y - Math.sin(ang) * (halfT.h + halfA.h + gap + d * 0.15);
-  const probe = { ...attacker, altitude: tAlt };
-  if (positionFree(x, y, probe, effObstacles, 0.05, effTerrain)) fallback = { x, y, side: null, distance: Math.hypot(x - attacker.x, y - attacker.y) };
+  // Se non si trova contatto libero, avvicinarsi aggirando gli ostacoli senza sovrapporsi
+  const path = moveToward({ ...attacker, altitude: tAlt }, { x: target.x, y: target.y }, maxDist, effObstacles, {
+    terrain: effTerrain,
+    step: 0.5,
+  });
+  if (path.traveled > 0 && positionFree(path.x, path.y, { ...attacker, altitude: tAlt }, effObstacles, 0.05, effTerrain)) {
+    fallback = { x: path.x, y: path.y, side: null, distance: path.traveled };
+  }
   return fallback;
 }
 
 export function setFacing(model, angleRad) {
   model.facing = angleRad;
   if (model.profile.base === 'Cavalleria') {
-    const rotated = Math.abs(Math.round(angleRad / (Math.PI / 2)) % 2) === 1;
-    model.w = rotated ? model.h0 : model.w0;
-    model.h = rotated ? model.w0 : model.h0;
+    const dims = dimensionsForFacing(model, angleRad);
+    model.w = dims.w;
+    model.h = dims.h;
   }
 }

@@ -1,7 +1,7 @@
 import { RANGE_DIFFICULTY, SHOOTING_SIZE_MOD, roundHalfUpToHalf, effectiveStat, effectiveMoveDist, rollModifier, consumeResolute } from './rules.js';
 import { statTest, d6 } from './dice.js';
 import { woundRoll, toxicWoundRoll, applyWounds } from './wound.js';
-import { baseDistance, inContact, lineOfSight, moveToward, findContactPosition, setFacing } from './geometry.js';
+import { baseDistance, inContact, lineOfSight, moveToward, findContactPosition, setFacing, positionFree, nudgeFree } from './geometry.js';
 import { effectiveCommand } from './command.js';
 import { log, aliveModels, cardRemaining, cardModels, cardOf, modelByUid } from './state.js';
 
@@ -286,8 +286,16 @@ export function moveModel(state, model, dest, maxDist, { avoidEnemyContact = tru
   const enemies = aliveModels(state, 1 - model.side);
   const others = aliveModels(state).filter(m => m.uid !== model.uid);
   const res = moveToward(model, dest, maxDist, others, { avoidEnemyContact, enemies, terrain: state.terrain });
-  if (res.traveled > 0) setFacing(model, Math.atan2(dest.y - model.y, dest.x - model.x));
   model.x = res.x; model.y = res.y;
+  if (res.traveled > 0) {
+    const prev = { facing: model.facing, w: model.w, h: model.h };
+    setFacing(model, Math.atan2(dest.y - model.y, dest.x - model.x));
+    if (!positionFree(model.x, model.y, model, others, 0.05, state.terrain)) {
+      const free = nudgeFree(model, others, state.terrain, null, 1.8);
+      if (free) { model.x = free.x; model.y = free.y; }
+      else { model.facing = prev.facing; model.w = prev.w; model.h = prev.h; }
+    }
+  }
   return res;
 }
 
@@ -347,7 +355,9 @@ export function performExclusive(state, model, action, opts = {}) {
     const assailantBlocked = courageEvents.some(e => e.model === model.uid && !e.success);
     const targetFled = courageEvents.some(e => e.model === target.uid && e.fled);
     if (isDive && targetFled) {
-      model.x = target.x; model.y = target.y;
+      const others = aliveModels(state).filter(m => m.uid !== model.uid);
+      const divePos = nudgeFree({ ...model, x: target.x, y: target.y }, others, state.terrain, null, 6);
+      if (divePos) { model.x = divePos.x; model.y = divePos.y; }
       return { ok: true, courageEvents, targetFled, diveStopped: true };
     }
     const contact = findContactPosition(model, target, maxDist, aliveModels(state), {
@@ -359,6 +369,11 @@ export function performExclusive(state, model, action, opts = {}) {
       model.x = contact.x; model.y = contact.y;
       model.altitudeMovePenalty = 0;
       setFacing(model, Math.atan2(target.y - model.y, target.x - model.x));
+      const others = aliveModels(state).filter(m => m.uid !== model.uid);
+      if (!positionFree(model.x, model.y, model, others, 0.05, state.terrain)) {
+        const free = nudgeFree(model, others, state.terrain, null, 1.5);
+        if (free) { model.x = free.x; model.y = free.y; }
+      }
       if (action === 'caricare') model.chargedThisTurn = true;
     }
     let chargePenaltyApplied = false;

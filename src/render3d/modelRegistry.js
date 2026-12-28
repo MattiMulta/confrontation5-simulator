@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { BASE_HEIGHT, createProceduralFigure, detectArchetype } from './proceduralModels.js';
+import { BASE_DIMS } from '../engine/rules.js';
 import { parseStl } from './stlParser.js';
 
 const MODELS_DIR = './assets/models/';
@@ -202,6 +203,12 @@ export class ModelRegistry {
     if (targetHeights && size.y > 1e-4) {
       const targetH = targetHeights[profile.size] ?? 3.8;
       factor *= targetH / size.y;
+    }
+    const baseDims = BASE_DIMS[profile.base];
+    if (baseDims) {
+      const horizSpan = Math.max(size.x, size.z) * factor;
+      const horizCap = Math.max(baseDims.w, baseDims.h) * 1.45;
+      if (horizSpan > horizCap && horizSpan > 1e-4) factor *= horizCap / horizSpan;
     }
     inst.scale.multiplyScalar(factor);
     inst.updateMatrixWorld(true);
