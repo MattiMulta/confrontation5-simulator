@@ -966,6 +966,8 @@ canvas.addEventListener('pointermove', ev => {
 });
 
 canvas.addEventListener('pointerup', () => { ui.dragUid = null; });
+canvas.addEventListener('pointercancel', () => { ui.dragUid = null; });
+window.addEventListener('pointerup', () => { ui.dragUid = null; });
 window.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && (ui.targetMode || ui.pendingMystic)) {
     ui.targetMode = null; ui.pendingMystic = null; draw(); renderUI();

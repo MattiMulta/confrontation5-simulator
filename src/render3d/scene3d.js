@@ -214,7 +214,16 @@ export class Scene3D {
     });
 
     this._onResize = () => this.resize();
+    this._onEndDrag = () => {
+      if (this.dragUid) {
+        this.dragUid = null;
+        this.controls.enabled = true;
+        this.downPos = null;
+      }
+    };
     window.addEventListener('resize', this._onResize);
+    window.addEventListener('pointerup', this._onEndDrag);
+    window.addEventListener('pointercancel', this._onEndDrag);
   }
 
   resize() {
@@ -570,6 +579,8 @@ export class Scene3D {
   dispose() {
     this.disposed = true;
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('pointerup', this._onEndDrag);
+    window.removeEventListener('pointercancel', this._onEndDrag);
     this.controls.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
