@@ -28,7 +28,7 @@ export function initArenaUi({
     contenders: '6',
     tournamentFormat: 'elimination',
     bestOf: '3',
-    matchesPerPair: '4',
+    totalMatches: '100',
     includeLocal: true,
     continueSaved: true,
     formatPA: '200',
@@ -106,6 +106,12 @@ export function initArenaUi({
     .map(([v, lbl]) => `<option value="${v}" ${String(current) === String(v) ? 'selected' : ''}>${lbl}</option>`)
     .join('')}</select>`;
 
+  function pairEstimate() {
+    const pairs = Number(cfg.contenders) * (Number(cfg.contenders) - 1) / 2;
+    const total = Math.max(0, Math.floor(Number(cfg.totalMatches) || 0));
+    return `${pairs} coppie · circa ${pairs ? (total / pairs).toFixed(1).replace(/\.0$/, '') : 0} partite per coppia`;
+  }
+
   function renderConfig() {
     const box = el('arenaConfig');
     const contenderOpts = [['4', '4 IA'], ['6', '6 IA'], ['8', '8 IA'], ['10', '10 IA'], ['12', '12 IA'], ['16', '16 IA']];
@@ -121,11 +127,13 @@ export function initArenaUi({
           ], cfg.tournamentFormat)}</label>
           <label class="field"><span>Serie (best of)</span>${sel('bestOf', [
             ['1', '1 partita'], ['3', '3 partite (2 vittorie)'], ['5', '5 partite (3 vittorie)'],
+            ['11', '11 partite (6 vittorie)'], ['51', '51 partite'], ['101', '101 partite'],
+            ['501', '501 partite'], ['1001', '1001 partite'],
           ], cfg.bestOf)}</label>
         ` : `
-          <label class="field"><span>Partite per coppia</span>${sel('matchesPerPair', [
-            ['1', '1 partita'], ['2', '2 partite'], ['4', '4 partite'], ['6', '6 partite'], ['10', '10 partite'],
-          ], cfg.matchesPerPair)}</label>
+          <label class="field"><span>Partite totali</span>
+            <input data-cfg="totalMatches" type="number" min="1" max="10000" step="1" value="${esc(cfg.totalMatches)}" />
+          </label>
         `}
         <label class="field"><span>Formato armate</span>${sel('formatPA', [
           ['100', '100 PA'], ['200', '200 PA'], ['400', '400 PA'], ['misto', 'Misto 100/200/400'],
@@ -142,6 +150,13 @@ export function initArenaUi({
         <label class="check"><input type="checkbox" data-cfg="presetsOnly" ${cfg.presetsOnly ? 'checked' : ''} /> Solo armate preset</label>
         <button id="arRunBtn" class="primary arena-run">${mode === 'tournament' ? '🏆 Avvia torneo' : '📊 Avvia simulazione'}</button>
       </div>
+      ${mode === 'statistics' ? `
+        <div class="arena-presets-row">
+          <span class="arena-legend-title">Preset partite:</span>
+          ${[20, 100, 250, 500, 1000].map(n => `<button type="button" class="arena-chip ${Number(cfg.totalMatches) === n ? 'active' : ''}" data-preset="${n}">${n}</button>`).join('')}
+          <span id="arPairInfo" class="arena-pair-info">${pairEstimate()}</span>
+        </div>
+      ` : ''}
       <div class="arena-personalities">
         <span class="arena-legend-title">Personalità iniziali:</span>
         ${PERSONALITIES.map(p => `<span class="tag" title="${esc(p.desc)}">${p.icon} ${esc(p.name)}</span>`).join('')}
@@ -152,20 +167,44 @@ export function initArenaUi({
       inp.onchange = () => {
         const k = inp.dataset.cfg;
         cfg[k] = inp.type === 'checkbox' ? inp.checked : inp.value;
-        if (k === 'tournamentFormat') renderConfig();
+        if (k === 'totalMatches') {
+          const info = el('arPairInfo');
+          if (info) info.textContent = pairEstimate();
+          for (const chip of box.querySelectorAll('[data-preset]')) {
+            chip.classList.toggle('active', Number(chip.dataset.preset) === Number(cfg.totalMatches));
+          }
+        }
+        if (k === 'tournamentFormat' || k === 'contenders') renderConfig();
+      };
+    }
+    for (const chip of box.querySelectorAll('[data-preset]')) {
+      chip.onclick = () => {
+        cfg.totalMatches = chip.dataset.preset;
+        const inp = box.querySelector('[data-cfg="totalMatches"]');
+        if (inp) inp.value = cfg.totalMatches;
+        for (const c of box.querySelectorAll('[data-preset]')) c.classList.toggle('active', c === chip);
+        const info = el('arPairInfo');
+        if (info) info.textContent = pairEstimate();
       };
     }
     el('arRunBtn').onclick = () => startRun();
   }
 
-  function setProgress(done, total, text) {
+  function setProgress(done, total, text, elapsedMs = null) {
     el('arenaProgress').classList.remove('hidden');
-    el('arenaProgressText').textContent = text;
+    let extra = '';
+    if (elapsedMs != null && done >= 3 && done < total) {
+      const rate = done / Math.max(0.001, elapsedMs / 1000);
+      const etaSec = (total - done) / rate;
+      extra = ` · ${fmtMs(elapsedMs)} · ~${etaSec >= 60 ? `${Math.ceil(etaSec / 60)} min` : `${Math.ceil(etaSec)} s`} rimanenti`;
+    }
+    el('arenaProgressText').textContent = text + extra;
     el('arenaProgressBar').style.width = `${total ? Math.min(100, Math.round((done / total) * 100)) : 0}%`;
   }
 
   function renderLive(contenders, records, initialRatings) {
-    if (!records.length || records.length % 5 !== 0) return;
+    const step = records.length >= 100 ? 25 : 5;
+    if (!records.length || records.length % step !== 0) return;
     const stats = aggregateStats(contenders, records, initialRatings);
     el('arenaLive').innerHTML = `
       <div class="arena-live-title">Classifica in diretta (${records.length} partite)</div>
@@ -215,10 +254,11 @@ export function initArenaUi({
     const initialRatings = Object.fromEntries(contenders.map(c => [c.id, c.rating]));
     const records = [];
 
-    const onProgress = ({ done, total, record }) => {
+    const onProgress = ({ done, total, elapsedMs, record }) => {
       records.push(record);
       setProgress(done, total,
-        `Partita ${done}/${total} · ${record.names[0]} vs ${record.names[1]} · PV ${record.vp[0]}–${record.vp[1]} · ${fmtMs(record.durationMs)}`);
+        `Partita ${done}/${total} · ${record.names[0]} vs ${record.names[1]} · PV ${record.vp[0]}–${record.vp[1]} · ${fmtMs(record.durationMs)}`,
+        elapsedMs);
       renderLive(contenders, records, initialRatings);
     };
 
@@ -227,13 +267,14 @@ export function initArenaUi({
         result = await runTournament({
           ...shared,
           format: cfg.tournamentFormat,
-          bestOf: Number(cfg.bestOf),
+          bestOf: Math.max(1, Math.min(1001, Number(cfg.bestOf) || 1)),
           onProgress,
         });
       } else {
+        const totalMatches = Math.max(1, Math.min(10000, Math.floor(Number(cfg.totalMatches) || 1)));
         result = await runStatistics({
           ...shared,
-          matchesPerPair: Number(cfg.matchesPerPair),
+          totalMatches,
           onProgress,
         });
       }
@@ -248,7 +289,8 @@ export function initArenaUi({
       el('arenaStopBtn').disabled = true;
       const total = result?.stats?.totals?.matches ?? records.length;
       const label = result?.aborted ? 'Interrotta' : 'Completata';
-      setProgress(total, total, `${label} · ${total} partite simulate · ${fmtMs(result?.stats?.totals?.durationMs || 0)} totali`);
+      const durationMs = result?.stats?.totals?.durationMs ?? result?.totals?.durationMs ?? 0;
+      setProgress(total, total, `${label} · ${total} partite simulate · ${fmtMs(durationMs)} totali`);
       renderConfig();
       renderResults();
       refreshStartScreen();

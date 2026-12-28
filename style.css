@@ -410,6 +410,11 @@ canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
 .arena-config-actions .check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #cfc6b4; cursor: pointer; }
 .arena-config-actions .check input { width: auto; accent-color: var(--accent); }
 .arena-run { margin-left: auto; padding: 9px 22px; font-weight: 700; }
+.arena-presets-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid #ffffff10; }
+.arena-chip { padding: 4px 10px; font-size: 11.5px; background: #1a1e27; color: #cfc6b4; }
+.arena-chip.active, .arena-chip:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.arena-chip.active { background: #2c2419; font-weight: 700; }
+.arena-pair-info { font-size: 11px; color: var(--muted); margin-left: auto; }
 .arena-personalities { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding-top: 8px; border-top: 1px solid #ffffff10; }
 .arena-legend-title { font-size: 11px; color: var(--muted); margin-right: 4px; }
 .arena-progress { background: #141720; border: 1px solid var(--brass-dim); border-radius: 6px; padding: 10px 12px; }

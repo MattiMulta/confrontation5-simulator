@@ -105,6 +105,41 @@ test('arena: torneo a eliminazione e girone all’italiana assegnano correttamen
   assert.equal(rr.champion.id, rr.standings[0].id);
 });
 
+test('arena: numero esatto di partite configurabile (fino a 1000) con rotazione equilibrata', async () => {
+  const cs = createContenders({ count: 6, seed: 13 });
+  let lastProgress = null;
+  const stats = await runStatistics({
+    contenders: cs,
+    armyPool: pool,
+    totalMatches: 25,
+    seed: 88,
+    yieldFrame: false,
+    onProgress: p => { lastProgress = p; },
+  });
+  assert.equal(stats.totals.matches, 25);
+  assert.equal(stats.totalMatches, 25);
+  assert.equal(lastProgress.total, 25);
+  assert.equal(lastProgress.done, 25);
+  // 50 slot di gioco distribuiti in modo bilanciato tra 6 IA
+  assert.equal(stats.contenders.reduce((s, r) => s + r.games, 0), 50);
+  for (const r of stats.contenders) {
+    assert.ok(r.games >= 7 && r.games <= 11, `partite sbilanciate per ${r.name}: ${r.games}`);
+  }
+  const h2hGames = cs.reduce((sum, a) => sum + cs.reduce((s, b) => s + (stats.h2h[a.id][b.id]?.games || 0), 0), 0) / 2;
+  assert.equal(h2hGames, 25);
+});
+
+test('arena: torneo con serie lunghe (best-of 11) rispetta il limite di partite', async () => {
+  const cs = createContenders({ count: 2, seed: 17 });
+  const res = await runTournament({
+    contenders: cs, armyPool: pool, format: 'elimination', bestOf: 11, seed: 31, yieldFrame: false,
+  });
+  assert.equal(res.rounds[0].ties.length, 1);
+  assert.ok(res.rounds[0].ties[0].matches.length <= 11);
+  assert.equal(res.stats.totals.matches, res.rounds[0].ties[0].matches.length);
+  assert.ok(res.champion);
+});
+
 test('arena: interruzione tramite AbortController restituisce risultati parziali', async () => {
   const cs = createContenders({ count: 5, seed: 15 });
   const controller = new AbortController();

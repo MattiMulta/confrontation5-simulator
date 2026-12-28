@@ -354,6 +354,7 @@ export async function runStatistics({
   contenders,
   armyPool,
   matchesPerPair = 4,
+  totalMatches = null,
   terrain = 'rotazione',
   scenario = 'rotazione',
   seed = 1,
@@ -362,21 +363,23 @@ export async function runStatistics({
   yieldFrame = true,
   units = UNITS,
 } = {}) {
-  const pairs = [];
+  const pairList = [];
   for (let i = 0; i < contenders.length; i++) {
-    for (let j = i + 1; j < contenders.length; j++) {
-      for (let k = 0; k < matchesPerPair; k++) pairs.push([i, j, k]);
-    }
+    for (let j = i + 1; j < contenders.length; j++) pairList.push([i, j]);
   }
+  // Con totalMatches le coppie si ripetono a rotazione fino a raggiungere esattamente il numero richiesto
+  const total = totalMatches != null ? Math.max(0, Math.floor(totalMatches)) : pairList.length * matchesPerPair;
   const initialRatings = Object.fromEntries(contenders.map(c => [c.id, c.rating]));
   const records = [];
-  let matchIdx = 0;
+  const started = Date.now();
 
-  for (const [i, j, k] of pairs) {
+  for (let k = 0; k < total; k++) {
     if (signal?.aborted) break;
-    const seedVal = seed + 1009 * (++matchIdx);
+    const [i, j] = pairList[k % pairList.length];
+    const cycle = Math.floor(k / pairList.length);
+    const flip = cycle % 2 === 1;
+    const seedVal = seed + 1009 * (k + 1);
     const rng = mulberry32(seedVal);
-    const flip = k % 2 === 1;
     const rec = simulateMatch({
       contenders,
       armyPool,
@@ -389,13 +392,21 @@ export async function runStatistics({
       units,
     });
     records.push(rec);
-    if (onProgress) onProgress({ done: records.length, total: pairs.length, record: rec });
+    if (onProgress) {
+      onProgress({
+        done: records.length,
+        total,
+        elapsedMs: Date.now() - started,
+        record: rec,
+      });
+    }
     if (yieldFrame) await nextFrame();
   }
 
   const stats = aggregateStats(contenders, records, initialRatings);
   stats.format = 'statistiche';
   stats.matchesPerPair = matchesPerPair;
+  stats.totalMatches = total;
   stats.aborted = Boolean(signal?.aborted);
   stats.roster = contenders.map(c => ({ id: c.id, name: c.name, icon: c.icon, color: c.color }));
   return stats;
@@ -419,6 +430,7 @@ export async function runTournament({
   const initialRatings = Object.fromEntries(contenders.map(c => [c.id, c.rating]));
   const records = [];
   const rounds = [];
+  const started = Date.now();
   let matchIdx = 0;
   const totalMatches = format === 'round-robin'
     ? (contenders.length * (contenders.length - 1) / 2) * bestOf
@@ -479,7 +491,10 @@ export async function runTournament({
         if (signal?.aborted) break;
         const tie = playTie(i, j, 1, round.ties.length + 1);
         round.ties.push(tie);
-        if (onProgress) onProgress({ done: records.length, total: totalMatches, record: records[records.length - 1] });
+        if (onProgress) onProgress({
+          done: records.length, total: totalMatches,
+          elapsedMs: Date.now() - started, record: records[records.length - 1],
+        });
         if (yieldFrame) await nextFrame();
       }
       if (signal?.aborted) break;
@@ -506,7 +521,10 @@ export async function runTournament({
         const tie = playTie(alive[i], alive[i + 1], roundNo, round.ties.length + 1);
         round.ties.push(tie);
         next.push(tie.winner);
-        if (onProgress) onProgress({ done: records.length, total: totalMatches, record: records[records.length - 1] });
+        if (onProgress) onProgress({
+          done: records.length, total: totalMatches,
+          elapsedMs: Date.now() - started, record: records[records.length - 1],
+        });
         if (yieldFrame) await nextFrame();
       }
       rounds.push(round);
