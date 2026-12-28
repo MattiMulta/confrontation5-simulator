@@ -1,0 +1,506 @@
+// Interfaccia per Torneo IA e Statistiche multi-IA
+import {
+  ARENA_COLORS, PERSONALITIES, createContenders, buildArmyPool,
+  runStatistics, runTournament, aggregateStats,
+} from '../engine/arena.js';
+import { createBrain } from '../engine/learningAi.js';
+import { TERRAIN_PRESETS } from '../engine/terrain.js';
+import { SCENARIOS } from '../engine/scenarios.js';
+
+const SAVED_KEY = 'c5_arena_brains_v1';
+const clone = o => JSON.parse(JSON.stringify(o));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+const fmtMs = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+const pct = n => `${n.toFixed(1).replace(/\.0$/, '')}%`;
+
+export function initArenaUi({
+  el, getLearningBrain, setLearningBrain, saveBrain, stopAuto, refreshStartScreen,
+}) {
+  let savedBrains = loadSaved();
+  let mode = 'tournament';
+  let running = false;
+  let controller = null;
+  let result = null;
+  let activeTab = 'tabellone';
+  let cfg = {
+    contenders: '6',
+    tournamentFormat: 'elimination',
+    bestOf: '3',
+    matchesPerPair: '4',
+    includeLocal: true,
+    continueSaved: true,
+    formatPA: '200',
+    presetsOnly: false,
+    terrain: 'rotazione',
+    scenario: 'rotazione',
+    seed: '',
+  };
+
+  function loadSaved() {
+    try {
+      const raw = localStorage.getItem(SAVED_KEY);
+      const list = raw ? JSON.parse(raw) : null;
+      return Array.isArray(list) && list.length ? list.map(b => createBrain(b)) : null;
+    } catch { return null; }
+  }
+  function persistBrains(brains) {
+    savedBrains = brains.map(b => clone(b));
+    try { localStorage.setItem(SAVED_KEY, JSON.stringify(savedBrains)); } catch { /* quota */ }
+  }
+  function clearSaved() {
+    savedBrains = null;
+    try { localStorage.removeItem(SAVED_KEY); } catch { /* ignore */ }
+  }
+
+  function open(nextMode) {
+    mode = nextMode === 'statistics' ? 'statistics' : 'tournament';
+    activeTab = mode === 'tournament' ? 'tabellone' : 'classifica';
+    result = null;
+    el('startScreen').classList.add('hidden');
+    el('gameShell').classList.add('hidden');
+    el('arenaScreen').classList.remove('hidden');
+    el('arenaTitle').textContent = mode === 'tournament' ? '🏆 Torneo IA' : '📊 Statistiche IA';
+    el('arenaSubtitle').textContent = mode === 'tournament'
+      ? 'Più cervelli evolutivi si affrontano per il titolo, imparando a ogni partita.'
+      : 'Round-robin tra IA che apprendono con armate diverse: vittorie, rating, scontri diretti e andamento.';
+    el('arenaProgress').classList.add('hidden');
+    renderConfig();
+    renderResults();
+  }
+
+  function close() {
+    if (running) controller?.abort();
+    el('arenaScreen').classList.add('hidden');
+    el('startScreen').classList.remove('hidden');
+    refreshStartScreen();
+  }
+
+  function getContenders(seed) {
+    const count = Number(cfg.contenders);
+    const local = getLearningBrain();
+    let pool = null;
+    if (cfg.continueSaved && savedBrains?.length) {
+      pool = savedBrains.map(b => createBrain(clone(b)));
+      if (cfg.includeLocal) {
+        const mine = createBrain(clone(local));
+        Object.assign(mine, {
+          id: 'locale', name: 'La mia IA', icon: '🧠', personality: 'locale', color: '#e5bc63',
+        });
+        const idx = pool.findIndex(b => b.id === 'locale');
+        if (idx >= 0) pool[idx] = mine; else pool.unshift(mine);
+      } else {
+        pool = pool.filter(b => b.id !== 'locale');
+      }
+    }
+    if (!pool || pool.length < count) {
+      return createContenders({ count, includeLocal: cfg.includeLocal, localBrain: local, seed });
+    }
+    return pool.slice(0, count).map((b, i) => ({
+      ...b, color: b.color || ARENA_COLORS[i % ARENA_COLORS.length],
+    }));
+  }
+
+  const sel = (key, opts, current) => `<select data-cfg="${key}">${opts
+    .map(([v, lbl]) => `<option value="${v}" ${String(current) === String(v) ? 'selected' : ''}>${lbl}</option>`)
+    .join('')}</select>`;
+
+  function renderConfig() {
+    const box = el('arenaConfig');
+    const contenderOpts = [['4', '4 IA'], ['6', '6 IA'], ['8', '8 IA'], ['10', '10 IA'], ['12', '12 IA'], ['16', '16 IA']];
+    const terrainOpts = [['rotazione', 'Rotazione casuale'], ...TERRAIN_PRESETS.map(t => [t.id, t.name])];
+    const scenarioOpts = [['rotazione', 'Rotazione casuale'], ...SCENARIOS.map(s => [s.id, s.name])];
+
+    box.innerHTML = `
+      <div class="arena-config-grid">
+        <label class="field"><span>Partecipanti</span>${sel('contenders', contenderOpts, cfg.contenders)}</label>
+        ${mode === 'tournament' ? `
+          <label class="field"><span>Formula</span>${sel('tournamentFormat', [
+            ['elimination', 'Eliminazione diretta'], ['round-robin', 'Girone all’italiana'],
+          ], cfg.tournamentFormat)}</label>
+          <label class="field"><span>Serie (best of)</span>${sel('bestOf', [
+            ['1', '1 partita'], ['3', '3 partite (2 vittorie)'], ['5', '5 partite (3 vittorie)'],
+          ], cfg.bestOf)}</label>
+        ` : `
+          <label class="field"><span>Partite per coppia</span>${sel('matchesPerPair', [
+            ['1', '1 partita'], ['2', '2 partite'], ['4', '4 partite'], ['6', '6 partite'], ['10', '10 partite'],
+          ], cfg.matchesPerPair)}</label>
+        `}
+        <label class="field"><span>Formato armate</span>${sel('formatPA', [
+          ['100', '100 PA'], ['200', '200 PA'], ['400', '400 PA'], ['misto', 'Misto 100/200/400'],
+        ], cfg.formatPA)}</label>
+        <label class="field"><span>Terreno</span>${sel('terrain', terrainOpts, cfg.terrain)}</label>
+        <label class="field"><span>Scenario</span>${sel('scenario', scenarioOpts, cfg.scenario)}</label>
+        <label class="field"><span>Seme (opzionale)</span>
+          <input data-cfg="seed" type="number" placeholder="casuale" value="${esc(cfg.seed)}" />
+        </label>
+      </div>
+      <div class="arena-config-actions">
+        <label class="check"><input type="checkbox" data-cfg="includeLocal" ${cfg.includeLocal ? 'checked' : ''} /> Includi la mia IA Evolutiva</label>
+        ${savedBrains?.length ? `<label class="check"><input type="checkbox" data-cfg="continueSaved" ${cfg.continueSaved ? 'checked' : ''} /> Continua dai cervelli salvati (${savedBrains.length})</label>` : ''}
+        <label class="check"><input type="checkbox" data-cfg="presetsOnly" ${cfg.presetsOnly ? 'checked' : ''} /> Solo armate preset</label>
+        <button id="arRunBtn" class="primary arena-run">${mode === 'tournament' ? '🏆 Avvia torneo' : '📊 Avvia simulazione'}</button>
+      </div>
+      <div class="arena-personalities">
+        <span class="arena-legend-title">Personalità iniziali:</span>
+        ${PERSONALITIES.map(p => `<span class="tag" title="${esc(p.desc)}">${p.icon} ${esc(p.name)}</span>`).join('')}
+      </div>
+    `;
+
+    for (const inp of box.querySelectorAll('[data-cfg]')) {
+      inp.onchange = () => {
+        const k = inp.dataset.cfg;
+        cfg[k] = inp.type === 'checkbox' ? inp.checked : inp.value;
+        if (k === 'tournamentFormat') renderConfig();
+      };
+    }
+    el('arRunBtn').onclick = () => startRun();
+  }
+
+  function setProgress(done, total, text) {
+    el('arenaProgress').classList.remove('hidden');
+    el('arenaProgressText').textContent = text;
+    el('arenaProgressBar').style.width = `${total ? Math.min(100, Math.round((done / total) * 100)) : 0}%`;
+  }
+
+  function renderLive(contenders, records, initialRatings) {
+    if (!records.length || records.length % 5 !== 0) return;
+    const stats = aggregateStats(contenders, records, initialRatings);
+    el('arenaLive').innerHTML = `
+      <div class="arena-live-title">Classifica in diretta (${records.length} partite)</div>
+      ${standingsTable(stats.contenders.slice(0, 5), true)}
+    `;
+  }
+
+  function syncLocalBrain(contenders) {
+    const mine = contenders.find(c => c.id === 'locale');
+    if (!mine) return;
+    const brain = getLearningBrain();
+    for (const k of ['games', 'wins', 'losses', 'draws', 'rating', 'lr', 'exploration', 'weights', 'momentum', 'history', 'lastDelta']) {
+      brain[k] = clone(mine[k]);
+    }
+    setLearningBrain(brain);
+    saveBrain(brain);
+  }
+
+  async function startRun() {
+    if (running) return;
+    stopAuto();
+    const seed = cfg.seed !== '' && cfg.seed != null && !Number.isNaN(Number(cfg.seed))
+      ? Number(cfg.seed) : (Date.now() % 100000);
+    const contenders = getContenders(seed);
+    const armyPool = buildArmyPool({
+      count: 32,
+      formatPA: cfg.formatPA,
+      seed: seed + 7,
+      presetsOnly: cfg.presetsOnly,
+    });
+    controller = new AbortController();
+    const shared = {
+      contenders,
+      armyPool,
+      terrain: cfg.terrain,
+      scenario: cfg.scenario,
+      seed,
+      signal: controller.signal,
+    };
+    running = true;
+    result = null;
+    activeTab = mode === 'tournament' ? 'tabellone' : 'classifica';
+    el('arenaResults').innerHTML = '';
+    el('arenaLive').innerHTML = '';
+    el('arRunBtn').disabled = true;
+    el('arenaStopBtn').disabled = false;
+    const initialRatings = Object.fromEntries(contenders.map(c => [c.id, c.rating]));
+    const records = [];
+
+    const onProgress = ({ done, total, record }) => {
+      records.push(record);
+      setProgress(done, total,
+        `Partita ${done}/${total} · ${record.names[0]} vs ${record.names[1]} · PV ${record.vp[0]}–${record.vp[1]} · ${fmtMs(record.durationMs)}`);
+      renderLive(contenders, records, initialRatings);
+    };
+
+    try {
+      if (mode === 'tournament') {
+        result = await runTournament({
+          ...shared,
+          format: cfg.tournamentFormat,
+          bestOf: Number(cfg.bestOf),
+          onProgress,
+        });
+      } else {
+        result = await runStatistics({
+          ...shared,
+          matchesPerPair: Number(cfg.matchesPerPair),
+          onProgress,
+        });
+      }
+      persistBrains(contenders);
+      syncLocalBrain(contenders);
+    } catch (err) {
+      console.error('Errore simulazione arena:', err);
+      el('arenaLive').innerHTML = `<div class="val-err">Errore: ${esc(err.message)}</div>`;
+    } finally {
+      running = false;
+      el('arRunBtn').disabled = false;
+      el('arenaStopBtn').disabled = true;
+      const total = result?.stats?.totals?.matches ?? records.length;
+      const label = result?.aborted ? 'Interrotta' : 'Completata';
+      setProgress(total, total, `${label} · ${total} partite simulate · ${fmtMs(result?.stats?.totals?.durationMs || 0)} totali`);
+      renderConfig();
+      renderResults();
+      refreshStartScreen();
+    }
+  }
+
+  // ---------- Tabelle e grafici ----------
+  function formBadges(form) {
+    return (form || []).map(c => `<span class="form-badge ${c === 'V' ? 'win' : c === 'S' ? 'loss' : 'draw'}">${c}</span>`).join('');
+  }
+
+  function standingsTable(rows, compact = false, { points = false } = {}) {
+    return `
+      <table class="arena-table">
+        <thead><tr>
+          <th>#</th><th>IA</th><th>Ptg</th><th>V</th><th>S</th><th>P</th>
+          <th>Vittorie</th>${points ? '<th>Punti</th>' : ''}<th>Rating</th>
+          ${compact ? '' : '<th>PV medi</th><th>Turni</th><th>Uccisioni</th><th>Ultime 10</th>'}
+        </tr></thead>
+        <tbody>
+          ${rows.map((r, i) => `<tr>
+            <td class="pos">${i + 1}</td>
+            <td><span class="dot" style="background:${r.color}"></span>${esc(r.icon)} ${esc(r.name)}</td>
+            <td>${r.games}</td><td class="val-ok">${r.wins}</td><td class="val-err">${r.losses}</td><td>${r.draws}</td>
+            <td><b>${pct(r.winRate)}</b></td>
+            ${points ? `<td>${r.points}</td>` : ''}
+            <td><b>${r.rating}</b> ${r.ratingDelta ? `<small class="${r.ratingDelta > 0 ? 'val-ok' : 'val-err'}">(${r.ratingDelta > 0 ? '+' : ''}${r.ratingDelta})</small>` : ''}</td>
+            ${compact ? '' : `<td>${r.avgVp} <small>(${r.avgVpDiff >= 0 ? '+' : ''}${r.avgVpDiff})</small></td>
+            <td>${r.avgTurns}</td><td>${r.avgKills}</td><td>${formBadges(r.form)}</td>`}
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+  }
+
+  function bracketView(res) {
+    const champ = res.champion;
+    const banner = champ
+      ? `<div class="champion-banner">🏆 <b>Campione: ${esc(champ.icon)} ${esc(champ.name)}</b> · Rating ${champ.rating} · ${champ.wins}V / ${champ.games}P</div>`
+      : '';
+    const tieCard = tie => {
+      const a = res.roster[tie.a];
+      const b = res.roster[tie.b];
+      const side = (c, idx) => `<div class="bracket-side ${tie.winner === idx ? 'winner' : ''}">
+        <span>${esc(c.icon)} ${esc(c.name)}</span><b>${tie.wins[idx]}</b></div>`;
+      return `<div class="bracket-tie">
+        <div class="bracket-tie-head">Incontro ${tie.tie}${tie.tieBreak ? ' · spareggio PV' : ''}</div>
+        ${side(a, tie.a)}${side(b, tie.b)}
+        <div class="bracket-tie-foot">${tie.matches.length} partite · PV ${tie.matches.map(m => `${m.vp[0]}–${m.vp[1]}`).join(', ')}</div>
+      </div>`;
+    };
+    return `${banner}${res.rounds.map(round => `
+      <div class="bracket-round">
+        <h3>${esc(round.name)}</h3>
+        <div class="bracket-grid">${round.ties.map(tieCard).join('')}</div>
+      </div>`).join('')}`;
+  }
+
+  function h2hView(stats) {
+    const rows = stats.contenders;
+    return `
+      <p class="arena-note">Ogni cella indica <b>vittorie–sconfitte</b> della riga contro la colonna (pareggi esclusi).</p>
+      <div class="table-scroll"><table class="arena-table h2h">
+        <thead><tr><th>IA</th>${rows.map(r => `<th title="${esc(r.name)}">${esc(r.icon)}</th>`).join('')}<th>Tot.</th></tr></thead>
+        <tbody>${rows.map(r => `<tr>
+          <td><span class="dot" style="background:${r.color}"></span>${esc(r.name)}</td>
+          ${rows.map(o => {
+            if (o.id === r.id) return '<td class="diag">—</td>';
+            const c = stats.h2h[r.id]?.[o.id] || { wins: 0, losses: 0, draws: 0, games: 0 };
+            const cls = c.wins > c.losses ? 'val-ok' : c.losses > c.wins ? 'val-err' : '';
+            return `<td class="${cls}">${c.wins}–${c.losses}${c.draws ? ` <small>(${c.draws}P)</small>` : ''}</td>`;
+          }).join('')}
+          <td><b>${pct(r.winRate)}</b></td>
+        </tr>`).join('')}</tbody>
+      </table></div>`;
+  }
+
+  function statMiniTable(title, rows, labelKey = 'key') {
+    if (!rows.length) return '';
+    return `<div class="arena-subtable"><h3>${esc(title)}</h3>
+      <table class="arena-table"><thead><tr><th>${esc(labelKey === 'key' ? 'Nome' : labelKey)}</th><th>Partite</th><th>Vittorie</th><th>Vittorie %</th><th>PV medi</th><th>Diff. PV</th></tr></thead>
+      <tbody>${rows.map(r => `<tr>
+        <td>${esc(r.key)}</td><td>${r.games}</td><td>${r.wins}</td><td><b>${pct(r.winRate)}</b></td>
+        <td>${r.avgVp}</td><td class="${r.avgVpDiff >= 0 ? 'val-ok' : 'val-err'}">${r.avgVpDiff >= 0 ? '+' : ''}${r.avgVpDiff}</td>
+      </tr>`).join('')}</tbody></table></div>`;
+  }
+
+  function armyStatsView(stats) {
+    const pairs = stats.factionPairs.slice(0, 20).map(p => ({
+      ...p,
+      key: p.key,
+      winRate: p.games ? Math.round((p.w0 / p.games) * 1000) / 10 : 0,
+      avgVp: 0, avgVpDiff: 0,
+    }));
+    return `
+      <div class="arena-two-col">
+        ${statMiniTable('Fazioni', stats.factions.slice(0, 24))}
+        ${statMiniTable('Armate', stats.armies.slice(0, 24))}
+      </div>
+      <div class="arena-two-col">
+        ${statMiniTable('Terreni', stats.terrains)}
+        ${statMiniTable('Scenari', stats.scenarios)}
+      </div>`;
+  }
+
+  function trendView(stats) {
+    const rows = stats.contenders;
+    const maxLen = Math.max(1, ...rows.map(r => r.timeline.length));
+    const ratings = rows.flatMap(r => r.timeline.map(p => p.rating));
+    const minR = Math.min(850, ...ratings) - 25;
+    const maxR = Math.max(1250, ...ratings) + 25;
+    const W = 820, H = 260, P = 46;
+    const x = i => P + (i / Math.max(1, maxLen - 1)) * (W - P - 18);
+    const y = r => H - P - ((r - minR) / (maxR - minR || 1)) * (H - 2 * P);
+    const grid = [0, 0.25, 0.5, 0.75, 1].map(f => {
+      const val = Math.round(minR + f * (maxR - minR));
+      const yy = y(val);
+      return `<line x1="${P}" y1="${yy.toFixed(1)}" x2="${W - 18}" y2="${yy.toFixed(1)}" stroke="#ffffff14" />
+        <text x="${P - 8}" y="${(yy + 3).toFixed(1)}" text-anchor="end" fill="#9f9a8e" font-size="10">${val}</text>`;
+    }).join('');
+    const lines = rows.map(r => r.timeline.length > 1
+      ? `<polyline fill="none" stroke="${r.color}" stroke-width="2.2" stroke-linejoin="round" points="${r.timeline
+        .map((p, i) => `${x(i).toFixed(1)},${y(p.rating).toFixed(1)}`).join(' ')}" />`
+      : '').join('');
+    const legend = rows.map(r => `<span class="legend-item"><i style="background:${r.color}"></i>${esc(r.name)}</span>`).join('');
+
+    const learningRows = rows.map(r => {
+      const half = Math.floor(r.timeline.length / 2);
+      const early = r.timeline.slice(0, half);
+      const late = r.timeline.slice(half);
+      const wr = arr => arr.length ? Math.round((arr.filter(p => p.won).length / arr.length) * 100) : 0;
+      const e = wr(early), l = wr(late);
+      const delta = l - e;
+      return `<tr>
+        <td><span class="dot" style="background:${r.color}"></span>${esc(r.name)}</td>
+        <td>${e}% <small>(${early.length})</small></td>
+        <td>${l}% <small>(${late.length})</small></td>
+        <td class="${delta >= 0 ? 'val-ok' : 'val-err'}">${delta >= 0 ? '+' : ''}${delta} pp</td>
+        <td><b>${r.rating}</b> <small class="${r.ratingDelta >= 0 ? 'val-ok' : 'val-err'}">(${r.ratingDelta >= 0 ? '+' : ''}${r.ratingDelta})</small></td>
+      </tr>`;
+    }).join('');
+
+    return `
+      <h3>Andamento Elo durante la sessione</h3>
+      <div class="chart-wrap">
+        <svg viewBox="0 0 ${W} ${H}" class="rating-chart" role="img" aria-label="Andamento rating IA">
+          ${grid}${lines}
+          <line x1="${P}" y1="${H - P}" x2="${W - 18}" y2="${H - P}" stroke="#b58d4755" />
+          <text x="${W - 18}" y="${H - 12}" text-anchor="end" fill="#9f9a8e" font-size="10">Partite giocate →</text>
+        </svg>
+      </div>
+      <div class="chart-legend">${legend}</div>
+      <h3 style="margin-top:14px;">Apprendimento: prima vs seconda metà</h3>
+      <table class="arena-table">
+        <thead><tr><th>IA</th><th>Prima metà</th><th>Seconda metà</th><th>Variazione</th><th>Rating finale</th></tr></thead>
+        <tbody>${learningRows}</tbody>
+      </table>`;
+  }
+
+  function matchesView(records) {
+    if (!records.length) return '<p class="arena-note">Nessuna partita simulata.</p>';
+    const icon = w => w === 0 ? 'A' : w === 1 ? 'B' : '=';
+    return `<div class="table-scroll"><table class="arena-table matches">
+      <thead><tr><th>#</th><th>Vincitore</th><th>Scontro</th><th>PV</th><th>Armate</th><th>Terreno / Scenario</th><th>Turni</th><th>Tempo</th></tr></thead>
+      <tbody>${records.slice().reverse().slice(0, 120).map((r, i) => `<tr>
+        <td>${records.length - i}</td>
+        <td class="${r.winner === 0 ? 'side-a' : r.winner === 1 ? 'side-b' : ''}"><b>${icon(r.winner)}</b> ${r.winner === null ? 'Pareggio' : esc(r.names[r.winner])}</td>
+        <td>${esc(r.names[0])} vs ${esc(r.names[1])}</td>
+        <td><b>${r.vp[0]}–${r.vp[1]}</b></td>
+        <td><small>${esc(r.armies[0])}<br>${esc(r.armies[1])}</small></td>
+        <td><small>${esc(r.terrain)} · ${esc(r.scenario)}</small></td>
+        <td>${r.turns}</td><td>${fmtMs(r.durationMs)}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+
+  function exportReport() {
+    if (!result) return;
+    const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `c5-${mode}-${Date.now()}.json`;
+    a.click();
+  }
+
+  function exportBrains() {
+    if (!savedBrains?.length) return;
+    const blob = new Blob([JSON.stringify(savedBrains, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'c5-cervelli-ia.json';
+    a.click();
+  }
+
+  function renderResults() {
+    const box = el('arenaResults');
+    if (!result) {
+      box.innerHTML = mode === 'tournament'
+        ? `<div class="arena-empty">🏆 Configura i partecipanti e premi <b>«Avvia torneo»</b>. Le IA apprendono a ogni partita e i loro cervelli vengono salvati nel browser per i tornei successivi.</div>`
+        : `<div class="arena-empty">📊 Configura le IA e premi <b>«Avvia simulazione»</b>. Ogni coppia giocherà più partite con armate diverse; al termine vedrai vittorie, rating, scontri diretti, fazioni e andamento dell’apprendimento.</div>`;
+      return;
+    }
+
+    const stats = result.stats || result;
+    const tabs = mode === 'tournament'
+      ? [['tabellone', '🏆 Tabellone'], ['classifica', '📋 Classifica']]
+      : [['classifica', '📋 Classifica']];
+    tabs.push(['scontri', '⚔ Scontri diretti'], ['armate', '🛡 Armate & Fazioni'], ['andamento', '📈 Andamento'], ['partite', '📜 Partite']);
+    if (!tabs.some(t => t[0] === activeTab)) activeTab = tabs[0][0];
+
+    const content = {
+      tabellone: () => bracketView(result),
+      classifica: () => standingsTable(stats.contenders, false, { points: mode === 'tournament' }),
+      scontri: () => h2hView(stats),
+      armate: () => armyStatsView(stats),
+      andamento: () => trendView(stats),
+      partite: () => matchesView(stats.records),
+    }[activeTab]();
+
+    const totals = stats.totals;
+    box.innerHTML = `
+      <div class="arena-kpis">
+        <div class="kpi"><span>Partite</span><b>${totals.matches}</b></div>
+        <div class="kpi"><span>Pareggi</span><b>${totals.draws} (${pct(totals.drawRate)})</b></div>
+        <div class="kpi"><span>Turni medi</span><b>${totals.avgTurns}</b></div>
+        <div class="kpi"><span>Tempo totale</span><b>${fmtMs(totals.durationMs)}</b></div>
+        <div class="kpi"><span>Media / partita</span><b>${fmtMs(totals.avgDurationMs)}</b></div>
+      </div>
+      <div class="arena-tabs">${tabs.map(([k, lbl]) => `<button class="arena-tab ${k === activeTab ? 'active' : ''}" data-tab="${k}">${lbl}</button>`).join('')}</div>
+      <div class="arena-tab-body">${content}</div>
+      <div class="arena-export-bar">
+        <button id="arExportBtn" class="secondary">⬇ Esporta report JSON</button>
+        <button id="arExportBrainsBtn" class="secondary">🧠 Esporta cervelli IA</button>
+        <span class="arena-note">${result.aborted ? 'Simulazione interrotta · ' : ''}Cervelli salvati: ${savedBrains?.length || 0}</span>
+      </div>
+    `;
+    for (const b of box.querySelectorAll('[data-tab]')) {
+      b.onclick = () => { activeTab = b.dataset.tab; renderResults(); };
+    }
+    el('arExportBtn').onclick = exportReport;
+    el('arExportBrainsBtn').onclick = exportBrains;
+  }
+
+  el('arenaHomeBtn').onclick = close;
+  el('arenaResetBtn').onclick = () => {
+    clearSaved();
+    cfg.continueSaved = false;
+    result = null;
+    el('arenaLive').innerHTML = '';
+    renderConfig();
+    renderResults();
+  };
+  el('arenaStopBtn').onclick = () => { if (running) controller?.abort(); };
+
+  return { open, close, isRunning: () => running };
+}

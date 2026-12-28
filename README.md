@@ -20,3 +20,11 @@ npm test
 - `assets/models/`: cartella drop-in per i modelli 3D `.glb`/`.gltf` e configurazione `manifest.json`.
 - `index.html`, `style.css`, `app.js`: menu iniziale, interfaccia dark-fantasy e controlli interattivi.
 - `test/`: suite di test (`node --test`).
+
+## Torneo IA e Statistiche
+Dal menu iniziale sono disponibili due modalità laboratory per più IA evolutive:
+
+- **🏆 Torneo IA**: 4–16 cervelli con personalità diverse (Aggressivo, Difensivo, Cacciatore, Mistico, Tattico, Veloce, Caotico, più la tua IA Evolutiva) si sfidano a eliminazione diretta o in girone all'italiana, best-of 1/3/5. Mostra tabellone, campione, classifica, scontri diretti e andamento Elo.
+- **📊 Statistiche IA**: round-robin in cui ogni coppia gioca più partite (1–10) con armate generate o preset diverse, terreni e scenari a rotazione. Riepilogo di vittorie/sconfitte/pareggi, win rate, rating Elo, PV medi, turni, uccisioni, matrice scontri diretti, statistiche per fazione/armata/scenario, grafico Elo e confronto prima/seconda metà per misurare l'apprendimento.
+
+Ogni partita è giocata da **due IA che apprendono contemporaneamente** (`src/engine/arena.js` + modalità dual di `learningStep`), con seme riproducibile, avanzamento in diretta, interruzione ed export JSON del report. I cervelli allenati vengono salvati nel browser (`c5_arena_brains_v1`) e possono essere riutilizzati per sessioni successive; se inclusa, la tua IA Evolutiva eredita l'esperienza accumulata.

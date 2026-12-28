@@ -49,6 +49,16 @@
           <div class="mode-name">Partita Automatica</div>
           <div class="mode-desc">Osserva due eserciti affrontarsi automaticamente sul tavolo 3D.</div>
         </button>
+        <button class="mode-card" data-mode="tournament">
+          <div class="mode-ico">🏆</div>
+          <div class="mode-name">Torneo IA</div>
+          <div class="mode-desc">Eliminazione o girone tra più IA evolutive, con tabellone, classifica e campione.</div>
+        </button>
+        <button class="mode-card" data-mode="statistics">
+          <div class="mode-ico">📊</div>
+          <div class="mode-name">Statistiche IA</div>
+          <div class="mode-desc">Molte partite tra IA che apprendono con armate diverse: vittorie, rating, scontri diretti e fazioni.</div>
+        </button>
       </div>
 
       <div class="start-section-title">Configura Battaglia</div>
@@ -88,6 +98,36 @@
         <button id="startPlayBtn" class="primary start-cta">⚔ Scendi in Campo</button>
         <button id="startContinueBtn" class="secondary">📂 Continua Partita Salvata</button>
       </div>
+    </div>
+  </section>
+
+  <!-- Torneo & Statistiche multi-IA -->
+  <section id="arenaScreen" class="arena-screen hidden">
+    <div class="arena-card">
+      <header class="arena-head">
+        <div>
+          <div class="arena-eyebrow">Confrontation 5 · Laboratorio IA</div>
+          <h2 id="arenaTitle">🏆 Torneo IA</h2>
+          <p id="arenaSubtitle" class="arena-sub"></p>
+        </div>
+        <div class="quick-bar">
+          <button id="arenaHomeBtn" class="pill">🏠 Menu</button>
+          <button id="arenaResetBtn" class="pill">↺ Azzera cervelli</button>
+        </div>
+      </header>
+
+      <div id="arenaConfig" class="arena-config"></div>
+
+      <div id="arenaProgress" class="arena-progress hidden">
+        <div class="progress-meta">
+          <span id="arenaProgressText"></span>
+          <button id="arenaStopBtn" class="danger">⏸ Interrompi</button>
+        </div>
+        <div class="progress-track"><div id="arenaProgressBar" class="progress-fill"></div></div>
+      </div>
+      <div id="arenaLive" class="arena-live"></div>
+
+      <div id="arenaResults" class="arena-results"></div>
     </div>
   </section>
 

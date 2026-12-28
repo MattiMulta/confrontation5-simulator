@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { UNITS } from '../src/data/units.js';
+import { MYSTIC } from '../src/data/mystic.js';
+import {
+  PERSONALITIES, createContenders, buildArmyPool,
+  simulateMatch, runStatistics, runTournament, aggregateStats,
+} from '../src/engine/arena.js';
+import { createBrain } from '../src/engine/learningAi.js';
+import { validateArmy } from '../src/engine/armyBuilder.js';
+
+const pool = buildArmyPool({ count: 12, formatPA: '200', seed: 7, units: UNITS, mysticData: MYSTIC });
+
+test('arena: personalità, pool di armate e creazione deterministica dei contendenti', () => {
+  assert.ok(PERSONALITIES.length >= 6);
+  const cs = createContenders({ count: 6, seed: 3 });
+  assert.equal(cs.length, 6);
+  assert.equal(new Set(cs.map(c => c.id)).size, 6);
+  assert.equal(new Set(cs.map(c => c.name)).size, 6);
+  assert.ok(cs.every(c => c.games === 0 && c.rating === 1000));
+  assert.notDeepEqual(cs[0].weights, cs[1].weights, 'personalità diverse devono avere pesi diversi');
+
+  const local = createBrain();
+  local.rating = 1333;
+  local.weights.tGeneral = 1.7;
+  const withLocal = createContenders({ count: 4, includeLocal: true, localBrain: local, seed: 3 });
+  assert.equal(withLocal[0].name, 'La mia IA');
+  assert.equal(withLocal[0].rating, 1333);
+  withLocal[0].weights.tGeneral = -2;
+  assert.equal(local.weights.tGeneral, 1.7, 'non deve mutare il cervello locale');
+
+  assert.equal(pool.length, 12);
+  const unitsMap = new Map(UNITS.map(u => [u.id, u]));
+  for (const entry of pool) {
+    assert.equal(validateArmy(entry.army, unitsMap, 200).ok, true, `armata non valida: ${entry.name}`);
+  }
+  assert.deepEqual(
+    buildArmyPool({ count: 6, formatPA: '200', seed: 7 }).map(e => e.name),
+    buildArmyPool({ count: 6, formatPA: '200', seed: 7 }).map(e => e.name),
+    'stesso seme deve produrre lo stesso pool',
+  );
+});
+
+test('arena: partita tra due IA evolutive aggiorna entrambi i cervelli', () => {
+  const cs = createContenders({ count: 2, seed: 11 });
+  const rec = simulateMatch({ contenders: cs, armyPool: pool, side0: 0, side1: 1, seed: 99 });
+  assert.equal(cs[0].games, 1);
+  assert.equal(cs[1].games, 1);
+  assert.equal(cs[0].wins + cs[0].losses + cs[0].draws, 1);
+  assert.equal(cs[1].wins + cs[1].losses + cs[1].draws, 1);
+  assert.ok([0, 1, null].includes(rec.winner));
+  assert.ok(rec.vp[0] >= 0 && rec.vp[1] >= 0);
+  assert.ok(rec.steps > 0 && rec.durationMs >= 0);
+  assert.equal(rec.sides.length, 2);
+  if (rec.winner === 0) assert.equal(cs[0].wins, 1);
+  if (rec.winner === 1) assert.equal(cs[1].wins, 1);
+});
+
+test('arena: sessione statistica round-robin produce classifica, matricia e totali coerenti', async () => {
+  const cs = createContenders({ count: 4, seed: 5 });
+  const stats = await runStatistics({
+    contenders: cs, armyPool: pool, matchesPerPair: 1, seed: 42, yieldFrame: false,
+  });
+  assert.equal(stats.totals.matches, 6);
+  assert.equal(stats.contenders.length, 4);
+  assert.equal(stats.contenders.reduce((s, r) => s + r.games, 0), 12);
+  assert.equal(stats.contenders.reduce((s, r) => s + r.wins, 0), 6 - stats.totals.draws);
+  assert.ok(stats.factions.length > 0);
+  assert.ok(stats.armies.length > 0);
+  assert.ok(stats.terrains.length > 0);
+  assert.ok(stats.scenarios.length > 0);
+  for (const a of cs) {
+    for (const b of cs) {
+      assert.ok(stats.h2h[a.id][b.id], `manca cella scontro ${a.id} vs ${b.id}`);
+    }
+    assert.equal(cs.find(c => c.id === a.id).games, 3);
+  }
+  // aggregazione su record vuoti è stabile
+  const empty = aggregateStats(cs, []);
+  assert.equal(empty.totals.matches, 0);
+  assert.equal(empty.contenders.length, 4);
+});
+
+test('arena: torneo a eliminazione e girone all’italiana assegnano correttamente i vincitori', async () => {
+  const cs = createContenders({ count: 4, seed: 9 });
+  const elim = await runTournament({
+    contenders: cs, armyPool: pool, format: 'elimination', bestOf: 1, seed: 21, yieldFrame: false,
+  });
+  assert.equal(elim.rounds.length, 2);
+  assert.equal(elim.rounds[0].ties.length, 2);
+  assert.equal(elim.rounds[1].ties.length, 1);
+  assert.equal(elim.stats.totals.matches, 3);
+  assert.equal(elim.champion.id, cs[elim.rounds[1].ties[0].winner].id);
+  assert.ok(elim.standings.length === 4);
+
+  const cs2 = createContenders({ count: 4, seed: 9 });
+  const rr = await runTournament({
+    contenders: cs2, armyPool: pool, format: 'round-robin', bestOf: 1, seed: 21, yieldFrame: false,
+  });
+  assert.equal(rr.rounds[0].ties.length, 6);
+  assert.equal(rr.stats.totals.matches, 6);
+  assert.ok(rr.champion);
+  // il campione del girone è il primo in classifica
+  assert.equal(rr.champion.id, rr.standings[0].id);
+});
+
+test('arena: interruzione tramite AbortController restituisce risultati parziali', async () => {
+  const cs = createContenders({ count: 5, seed: 15 });
+  const controller = new AbortController();
+  const stats = await runStatistics({
+    contenders: cs,
+    armyPool: pool,
+    matchesPerPair: 2,
+    seed: 77,
+    yieldFrame: false,
+    signal: controller.signal,
+    onProgress: ({ done }) => { if (done >= 2) controller.abort(); },
+  });
+  assert.equal(stats.aborted, true);
+  assert.equal(stats.totals.matches, 2);
+});

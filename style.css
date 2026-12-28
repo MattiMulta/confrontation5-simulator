@@ -337,7 +337,7 @@ canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
   color: var(--accent); border-bottom: 1px solid rgba(181, 141, 71, 0.3); padding-bottom: 5px;
 }
 .start-modes {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
 }
 .mode-card {
   text-align: left; padding: 12px; border-radius: 7px;
@@ -380,16 +380,114 @@ canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
 .gen-army-box h4 { margin: 0 0 4px; font-size: 13px; color: var(--accent); font-family: var(--font-display); }
 .gen-army-box ul { margin: 4px 0 0; padding-left: 16px; }
 
+/* Arena: Torneo & Statistiche IA */
+.arena-screen {
+  min-height: 100vh; padding: 22px 18px 40px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(181, 141, 71, 0.13) 0%, transparent 50%),
+    linear-gradient(180deg, #12151d 0%, #090b0f 100%);
+}
+.arena-card {
+  width: min(1240px, 100%); margin: 0 auto;
+  background: linear-gradient(180deg, rgba(26, 29, 39, 0.97), rgba(15, 17, 24, 0.98));
+  border: 2px solid var(--brass-dim); border-radius: 10px; padding: 22px 26px;
+  box-shadow: 0 24px 65px rgba(0,0,0,0.85), inset 0 0 0 1px rgba(229,188,99,0.16);
+  display: flex; flex-direction: column; gap: 16px;
+}
+.arena-head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap;
+  border-bottom: 1px solid rgba(181, 141, 71, 0.3); padding-bottom: 12px;
+}
+.arena-head h2 { font-size: 22px; border: none; padding: 0; margin: 2px 0 4px; letter-spacing: 1px; }
+.arena-eyebrow { font-size: 10px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--brass); }
+.arena-sub { margin: 0; font-size: 12.5px; color: var(--muted); }
+.arena-config {
+  background: #141720; border: 1px solid #3c362c; border-radius: 7px; padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.arena-config-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.arena-config-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.arena-config-actions .check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #cfc6b4; cursor: pointer; }
+.arena-config-actions .check input { width: auto; accent-color: var(--accent); }
+.arena-run { margin-left: auto; padding: 9px 22px; font-weight: 700; }
+.arena-personalities { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding-top: 8px; border-top: 1px solid #ffffff10; }
+.arena-legend-title { font-size: 11px; color: var(--muted); margin-right: 4px; }
+.arena-progress { background: #141720; border: 1px solid var(--brass-dim); border-radius: 6px; padding: 10px 12px; }
+.progress-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; color: var(--text); margin-bottom: 7px; }
+.progress-track { height: 8px; background: #0b0d12; border: 1px solid #3c362c; border-radius: 5px; overflow: hidden; }
+.progress-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--crimson-bright), var(--accent)); transition: width .18s; }
+.arena-live { font-size: 12px; }
+.arena-live-title { font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 5px; }
+.arena-empty { padding: 32px 18px; text-align: center; color: var(--muted); font-size: 13px; border: 1px dashed #4a4134; border-radius: 7px; background: #12151d; }
+.arena-kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 9px; }
+.kpi { background: #141720; border: 1px solid #3c362c; border-top: 2px solid var(--brass); border-radius: 6px; padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; }
+.kpi span { font-size: 10px; text-transform: uppercase; letter-spacing: .9px; color: var(--muted); }
+.kpi b { font-size: 17px; color: var(--accent); font-family: var(--font-display); }
+.arena-tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid #3c362c; padding-bottom: 8px; }
+.arena-tab { background: #1a1e27; color: var(--muted); }
+.arena-tab.active, .arena-tab:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.arena-tab.active { background: #2c2419; box-shadow: inset 0 -2px 0 var(--accent); }
+.arena-tab-body { min-height: 140px; }
+.arena-note { font-size: 11.5px; color: var(--muted); margin: 6px 0; }
+.arena-export-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid #ffffff10; }
+.arena-export-bar .arena-note { margin-left: auto; }
+.champion-banner {
+  background: linear-gradient(90deg, #3b2c14, #221a10); border: 1px solid var(--accent);
+  border-radius: 7px; padding: 12px 16px; margin-bottom: 12px; font-size: 15px; color: #f7e3b0;
+  box-shadow: 0 0 18px rgba(229, 188, 99, 0.14);
+}
+.bracket-round { margin-bottom: 16px; }
+.bracket-round h3, .arena-tab-body h3, .arena-subtable h3 {
+  font-family: var(--font-display); font-size: 13px; color: var(--accent); margin: 0 0 9px;
+  border-bottom: 1px solid rgba(181,141,71,0.25); padding-bottom: 4px;
+}
+.bracket-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.bracket-tie { background: #141720; border: 1px solid #3c362c; border-radius: 6px; padding: 9px 11px; display: flex; flex-direction: column; gap: 4px; }
+.bracket-tie-head { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }
+.bracket-side { display: flex; justify-content: space-between; align-items: center; padding: 5px 8px; border-radius: 4px; background: #1c202a; font-size: 12.5px; }
+.bracket-side.winner { background: #2c2419; border: 1px solid var(--brass); color: #f8e4b4; font-weight: 700; }
+.bracket-tie-foot { font-size: 10.5px; color: var(--muted); }
+.table-scroll { overflow-x: auto; }
+.arena-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.arena-table th, .arena-table td { padding: 6px 8px; border-bottom: 1px solid #ffffff12; text-align: left; white-space: nowrap; }
+.arena-table th { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--brass); background: #171a23; }
+.arena-table tbody tr:hover { background: #ffffff08; }
+.arena-table .pos { color: var(--accent); font-weight: 700; }
+.arena-table .diag { color: #5d584e; text-align: center; }
+.arena-table .side-a { color: var(--side0); }
+.arena-table .side-b { color: var(--side1); }
+.arena-table small { color: var(--muted); }
+.arena-table.h2h th:not(:first-child) { text-align: center; }
+.arena-table.h2h td:not(:first-child) { text-align: center; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.form-badge { display: inline-block; min-width: 17px; text-align: center; padding: 1px 3px; margin-right: 2px; border-radius: 3px; font-size: 10px; font-weight: 700; }
+.form-badge.win { background: #223d2a; color: #9de0ad; }
+.form-badge.loss { background: #4f1f21; color: #ffb0b0; }
+.form-badge.draw { background: #3b3528; color: #d6c8a8; }
+.arena-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 14px; }
+.arena-subtable { background: #141720; border: 1px solid #3c362c; border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
+.chart-wrap { background: #10131a; border: 1px solid #3c362c; border-radius: 6px; padding: 8px; }
+.rating-chart { width: 100%; height: auto; display: block; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; font-size: 11.5px; color: #cfc6b4; }
+.legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.legend-item i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
+
 .hidden { display: none !important; }
 
 @media (max-width: 1024px) {
   .setup-menu { grid-template-columns: repeat(2, 1fr); }
   main { grid-template-columns: 1fr; }
+  .arena-config-grid { grid-template-columns: repeat(2, 1fr); }
+  .arena-kpis { grid-template-columns: repeat(3, 1fr); }
+  .arena-two-col { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
   .start-modes { grid-template-columns: repeat(2, 1fr); }
   .start-grid, .gen-layout { grid-template-columns: 1fr; }
   .stat-strip { grid-template-columns: repeat(5, 1fr); }
+  .arena-config-grid { grid-template-columns: 1fr; }
+  .arena-kpis { grid-template-columns: repeat(2, 1fr); }
+  .arena-run { margin-left: 0; width: 100%; }
 }
 @media (max-width: 600px) {
   .setup-menu, .builder-body, .armies-info { grid-template-columns: 1fr; }

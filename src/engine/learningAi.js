@@ -284,6 +284,33 @@ export function learningActModel(state, m, brain, trace) {
   if (!r.ok || r.traveled < 0.5) performMarch(state, m, dest);
 }
 
+function applyLearningAllocation(st, combat, brain, aiSide, trace, alloc) {
+  const w = brain.weights;
+  const rng = st.rng || Math.random;
+  const models = [combat.single, ...combat.opponents]
+    .map(u => st.models.find(x => x.uid === u))
+    .filter(m => m && m.alive && m.side === aiSide);
+  for (const m of models) {
+    const baseDice = combatDiceCount(combat, m);
+    const furious = Boolean(m.abilities?.furious && !m.routed && !m.disengageFailed
+      && sampleChoice(sigmoid(w.cFurious * 1.6), rng, brain.exploration));
+    const flurry = (m.abilities?.flurry && !m.routed && sampleChoice(sigmoid(w.cFlurry * 1.6), rng, brain.exploration)) ? 1 : 0;
+    const dice = baseDice + (furious ? 1 : 0) + flurry;
+    const reserveDie = Boolean(m.abilities?.swordsman && !furious);
+    const atkFrac = sigmoid(w.cAttackBias * 1.8);
+    let attack = m.disengageFailed ? 0 : furious ? dice : Math.round((dice - (reserveDie ? 1 : 0)) * atkFrac);
+    if (m.routed) attack = Math.min(attack, Math.floor((dice - (reserveDie ? 1 : 0)) / 2));
+    const defense = Math.max(0, dice - attack - (reserveDie ? 1 : 0));
+    alloc[m.uid] = { attack, defense, furious, flurry, reserveDie };
+    recordEvent(trace, {
+      cAttackBias: atkFrac - 0.5,
+      cFurious: furious ? 0.5 : -0.3,
+      cFlurry: flurry ? 0.5 : -0.2,
+    });
+  }
+  return alloc;
+}
+
 export function learningCombatOptions(state, brain, aiSide, trace) {
   const w = brain.weights;
   const rng = state.rng || Math.random;
@@ -292,28 +319,7 @@ export function learningCombatOptions(state, brain, aiSide, trace) {
   return {
     chooseAllocation(st, combat) {
       const alloc = std.chooseAllocation(st, combat);
-      const models = [combat.single, ...combat.opponents]
-        .map(u => st.models.find(x => x.uid === u))
-        .filter(m => m && m.alive && m.side === aiSide);
-      for (const m of models) {
-        const baseDice = combatDiceCount(combat, m);
-        const furious = Boolean(m.abilities?.furious && !m.routed && !m.disengageFailed
-          && sampleChoice(sigmoid(w.cFurious * 1.6), rng, brain.exploration));
-        const flurry = (m.abilities?.flurry && !m.routed && sampleChoice(sigmoid(w.cFlurry * 1.6), rng, brain.exploration)) ? 1 : 0;
-        const dice = baseDice + (furious ? 1 : 0) + flurry;
-        const reserveDie = Boolean(m.abilities?.swordsman && !furious);
-        const atkFrac = sigmoid(w.cAttackBias * 1.8);
-        let attack = m.disengageFailed ? 0 : furious ? dice : Math.round((dice - (reserveDie ? 1 : 0)) * atkFrac);
-        if (m.routed) attack = Math.min(attack, Math.floor((dice - (reserveDie ? 1 : 0)) / 2));
-        const defense = Math.max(0, dice - attack - (reserveDie ? 1 : 0));
-        alloc[m.uid] = { attack, defense, furious, flurry, reserveDie };
-        recordEvent(trace, {
-          cAttackBias: atkFrac - 0.5,
-          cFurious: furious ? 0.5 : -0.3,
-          cFlurry: flurry ? 0.5 : -0.2,
-        });
-      }
-      return alloc;
+      return applyLearningAllocation(st, combat, brain, aiSide, trace, alloc);
     },
 
     useMasterStrike(attacker, target) {
@@ -354,10 +360,47 @@ export function learningCombatOptions(state, brain, aiSide, trace) {
   };
 }
 
-export function learningStep(state, brain, aiSide, trace, memory = {}) {
+// Opzioni di combattimento quando entrambi i lati sono guidati da un cervello che apprende
+export function dualLearningCombatOptions(state, brains, traces = []) {
+  const opts = [
+    learningCombatOptions(state, brains[0], 0, traces?.[0] || null),
+    learningCombatOptions(state, brains[1], 1, traces?.[1] || null),
+  ];
+  const std = botCombatOptions(state);
+
+  return {
+    chooseAllocation(st, combat) {
+      const alloc = std.chooseAllocation(st, combat);
+      applyLearningAllocation(st, combat, brains[0], 0, traces?.[0] || null, alloc);
+      applyLearningAllocation(st, combat, brains[1], 1, traces?.[1] || null, alloc);
+      return alloc;
+    },
+    useMasterStrike(attacker, target) {
+      return opts[attacker.side].useMasterStrike(attacker, target);
+    },
+    useFeint(attacker, target) {
+      return opts[attacker.side].useFeint(attacker, target);
+    },
+    useToxic(attacker, target) {
+      return opts[attacker.side].useToxic(attacker, target);
+    },
+    chooseDefense(st, attacker, target) {
+      return opts[target.side].chooseDefense(st, attacker, target);
+    },
+  };
+}
+
+// Accetta un singolo cervello (vs bot standard) oppure una coppia [brainA, brainB] (IA vs IA)
+export function learningStep(state, brainOrBrains, aiSide, traceOrTraces, memory = {}) {
   if (!state || state.phase === 'ended') return false;
-  const w = brain.weights;
-  const rng = state.rng || Math.random;
+  const dual = Array.isArray(brainOrBrains);
+  const brains = dual ? brainOrBrains : null;
+  const traces = dual ? traceOrTraces : null;
+  const brainFor = side => dual ? brains[side] : (side === aiSide ? brainOrBrains : null);
+  const traceFor = side => dual ? (traces?.[side] || null) : (side === aiSide ? traceOrTraces : null);
+  const cOptsFor = side => dual
+    ? dualLearningCombatOptions(state, brains, traces)
+    : learningCombatOptions(state, brainOrBrains, aiSide, traceOrTraces);
 
   if (state.phase === 'deploy') {
     beginMatch(state);
@@ -366,10 +409,15 @@ export function learningStep(state, brain, aiSide, trace, memory = {}) {
     memory.acted = new Set();
   } else if (state.phase === 'activation') {
     const side = state.activeSide;
+    const brain = brainFor(side);
+    const trace = traceFor(side);
+    const rng = state.rng || Math.random;
+
     if (!state.declaration) {
       if (cardRemaining(state, side) === 0) {
-        endActivation(state, learningCombatOptions(state, brain, aiSide, trace));
-      } else if (side === aiSide) {
+        endActivation(state, cOptsFor(side));
+      } else if (brain) {
+        const w = brain.weights;
         if (canPass(state, side) && sampleChoice(sigmoid(w.aPass * 1.8), rng, brain.exploration)) {
           recordEvent(trace, { aPass: 0.6 }, 0.05);
           passDeclaration(state, side);
@@ -387,12 +435,12 @@ export function learningStep(state, brain, aiSide, trace, memory = {}) {
         const r = state.deck[side].length
           ? playDeclaration(state, side, { includeReserve: incRes })
           : playDeclaration(state, side, { reserveOnly: true });
-        if (!r.ok) endActivation(state, learningCombatOptions(state, brain, aiSide, trace));
+        if (!r.ok) endActivation(state, cOptsFor(side));
       } else {
         // Avversario sparring controllato da bot standard
         botStep(state, memory);
       }
-    } else if (state.declaration.side === aiSide) {
+    } else if (state.declaration.side === side && brain) {
       const models = state.declaration.cardIds.flatMap(id => cardModels(state, id));
       const todo = models.find(m => !(memory.acted?.has(m.uid)));
       if (todo) {
@@ -402,7 +450,7 @@ export function learningStep(state, brain, aiSide, trace, memory = {}) {
         memory.acted?.clear();
         finishDeclaration(state);
         if (cardRemaining(state, 0) === 0 && cardRemaining(state, 1) === 0) {
-          endActivation(state, learningCombatOptions(state, brain, aiSide, trace));
+          endActivation(state, cOptsFor(side));
         }
       }
     } else {

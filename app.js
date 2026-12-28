@@ -31,6 +31,7 @@ import {
   createBrain, createTrace, learningStep, learningCombatOptions,
   learnFromMatch, trainBrain, WEIGHT_LABELS,
 } from './src/engine/learningAi.js';
+import { initArenaUi } from './src/ui/arenaUi.js';
 
 const BRAIN_KEY = 'c5_learning_brain_v1';
 function loadBrain() {
@@ -1366,6 +1367,8 @@ let startSelectedMode = 'vs-ai';
 
 function refreshStartScreen() {
   el('startRatingBadge').textContent = `Rating ${learningBrain.rating}`;
+  el('startPlayBtn').textContent = startSelectedMode === 'tournament' ? '🏆 Avvia torneo'
+    : startSelectedMode === 'statistics' ? '📊 Avvia simulazione' : '⚔ Scendi in Campo';
   el('startContinueBtn').disabled = !localStorage.getItem('c5_saved_game');
   el('startPresetSelect').value = el('presetSelect').value;
   el('startTerrainSelect').value = el('terrainSelect').value;
@@ -1419,15 +1422,31 @@ for (const btn of document.querySelectorAll('#startModes .mode-card')) {
     document.querySelectorAll('#startModes .mode-card').forEach(b => b.classList.remove('selected'));
     btn.classList.add('selected');
     startSelectedMode = btn.dataset.mode;
-    el('startDifficultySelect').disabled = startSelectedMode === 'local' || startSelectedMode === 'vs-learning';
+    el('startDifficultySelect').disabled = ['local', 'vs-learning', 'tournament', 'statistics'].includes(startSelectedMode);
+    refreshStartScreen();
   };
 }
+
+const arenaUi = initArenaUi({
+  el,
+  getLearningBrain: () => learningBrain,
+  setLearningBrain: b => { learningBrain = b; },
+  saveBrain,
+  stopAuto,
+  refreshStartScreen,
+});
 
 el('startBuilderBtn').onclick = () => {
   el('presetSelect').value = el('startPresetSelect').value;
   openBuilder();
 };
-el('startPlayBtn').onclick = () => enterGame();
+el('startPlayBtn').onclick = () => {
+  if (startSelectedMode === 'tournament' || startSelectedMode === 'statistics') {
+    arenaUi.open(startSelectedMode);
+  } else {
+    enterGame();
+  }
+};
 el('startContinueBtn').onclick = () => enterGame({ restoreSaved: true });
 el('homeBtn').onclick = () => {
   stopAuto();
