@@ -68,9 +68,7 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "installerIcon": "electron/icon.png",
-      "uninstallerIcon": "electron/icon.png"
+      "allowToChangeInstallationDirectory": true
     }
   },
   "devDependencies": {
