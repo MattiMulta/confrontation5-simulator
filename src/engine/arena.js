@@ -116,7 +116,8 @@ export function buildArmyPool({
   const formats = formatPA === 'misto' ? ['100', '200', '400'] : [String(formatPA)];
 
   if (presetsOnly) {
-    const base = PRESETS.flatMap(p => p.armies.map(a => ({
+    const base = PRESETS.flatMap(p => p.armies.map((a, i) => ({
+      id: `preset-${i}-${a.faction}`,
       army: clone(a), faction: a.faction, formatPA: null, style: 'preset', name: a.name,
     })));
     return Array.from({ length: Math.max(1, count) }, (_, i) => base[i % base.length]);
@@ -136,6 +137,7 @@ export function buildArmyPool({
     const res = generateArmyFromAnswers(answers, { units, mysticData, rng });
     if (res.validation?.ok) {
       pool.push({
+        id: `gen-${pool.length}-${res.army.faction}`,
         army: res.army,
         faction: res.army.faction,
         formatPA: Number(answers.formatPA),
@@ -148,11 +150,29 @@ export function buildArmyPool({
   if (!pool.length) {
     for (const p of PRESETS) {
       for (const a of p.armies) {
-        pool.push({ army: clone(a), faction: a.faction, formatPA: null, style: 'preset', name: a.name });
+        pool.push({
+          id: `fallback-${a.faction}-${pool.length}`,
+          army: clone(a), faction: a.faction, formatPA: null, style: 'preset', name: a.name,
+        });
       }
     }
   }
   return pool;
+}
+
+// Assegna a ogni IA un'armata dedicata dallo stesso formato PA (per modalità "armata fissa")
+export function assignFixedArmies(contenders, armyPool, seed = 1) {
+  const rng = mulberry32(seed);
+  const byFormat = new Map();
+  for (const entry of armyPool) {
+    const key = entry.formatPA ?? 'preset';
+    if (!byFormat.has(key)) byFormat.set(key, []);
+    byFormat.get(key).push(entry);
+  }
+  const groups = [...byFormat.values()].filter(g => g.length >= 2);
+  const exact = groups.find(g => g.length >= contenders.length);
+  const group = exact || groups[Math.floor(rng() * groups.length)] || armyPool;
+  return contenders.map((_, i) => group[i % group.length]);
 }
 
 function pickArmyPair(pool, rng, matchIndex) {
@@ -184,12 +204,13 @@ export function simulateMatch({
   seed = 1,
   maxSteps = 6000,
   label = '',
+  pair = null,
   units = UNITS,
 } = {}) {
   const brain0 = contenders[side0];
   const brain1 = contenders[side1];
   const rng = mulberry32(seed);
-  const [entry0, entry1] = pickArmyPair(armyPool, rng, seed);
+  const [entry0, entry1] = pair || pickArmyPair(armyPool, rng, seed);
   const start = Date.now();
   const st = createGame({
     armies: [clone(entry0.army), clone(entry1.army)],
@@ -222,7 +243,10 @@ export function simulateMatch({
     sides: [brain0.id, brain1.id],
     names: [brain0.name, brain1.name],
     armies: [entry0.name, entry1.name],
+    armyIds: [entry0.id, entry1.id],
     factions: [entry0.faction, entry1.faction],
+    formats: [entry0.formatPA, entry1.formatPA],
+    styles: [entry0.style, entry1.style],
     terrain,
     scenario,
     ratingBefore,
@@ -243,7 +267,7 @@ export function aggregateStats(contenders, records, initialRatings = {}) {
     rating: c.rating,
     games: 0, wins: 0, losses: 0, draws: 0, points: 0,
     vpFor: 0, vpAgainst: 0, turns: 0, kills: 0,
-    form: [], timeline: [],
+    form: [], timeline: [], armyUsage: new Map(), factionUsage: new Map(),
   }]));
 
   const h2h = new Map(contenders.map(a => [a.id, new Map(contenders.map(b => [b.id, {
@@ -289,6 +313,32 @@ export function aggregateStats(contenders, records, initialRatings = {}) {
       });
       if (row.form.length > 10) row.form.shift();
 
+      const armyKey = rec.armyIds?.[side] || rec.armies[side];
+      if (!row.armyUsage.has(armyKey)) {
+        row.armyUsage.set(armyKey, {
+          id: armyKey, name: rec.armies[side], faction: rec.factions[side],
+          formatPA: rec.formats?.[side] ?? null, style: rec.styles?.[side] ?? null,
+          games: 0, wins: 0, losses: 0, draws: 0, vpFor: 0, vpAgainst: 0,
+        });
+      }
+      const au = row.armyUsage.get(armyKey);
+      au.games++;
+      au.vpFor += rec.vp[side];
+      au.vpAgainst += rec.vp[1 - side];
+      if (rec.winner === null) au.draws++;
+      else if (rec.winner === side) au.wins++;
+      else au.losses++;
+
+      const fKey = rec.factions[side];
+      if (!row.factionUsage.has(fKey)) {
+        row.factionUsage.set(fKey, { faction: fKey, games: 0, wins: 0, losses: 0, draws: 0 });
+      }
+      const fu = row.factionUsage.get(fKey);
+      fu.games++;
+      if (rec.winner === null) fu.draws++;
+      else if (rec.winner === side) fu.wins++;
+      else fu.losses++;
+
       const cell = h2h.get(id)?.get(oppId);
       if (cell) {
         cell.games++;
@@ -320,8 +370,20 @@ export function aggregateStats(contenders, records, initialRatings = {}) {
     ratingDelta: r.rating - r.ratingStart,
   });
 
-  const contenderRows = [...rows.values()].map(decorate)
-    .sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.rating - a.rating);
+  const contenderRows = [...rows.values()].map(r => {
+    const d = decorate(r);
+    d.armiesUsed = [...r.armyUsage.values()]
+      .map(a => ({
+        ...a,
+        winRate: a.games ? Math.round((a.wins / a.games) * 1000) / 10 : 0,
+        avgVp: a.games ? Math.round(a.vpFor / a.games) : 0,
+        avgVpDiff: a.games ? Math.round((a.vpFor - a.vpAgainst) / a.games) : 0,
+      }))
+      .sort((a, b) => b.games - a.games || b.winRate - a.winRate);
+    d.factionsUsed = [...r.factionUsage.values()].sort((a, b) => b.games - a.games);
+    d.primaryArmy = d.armiesUsed[0] || null;
+    return d;
+  }).sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.rating - a.rating);
   const sortedMap = (map) => [...map.values()].map(decorate)
     .sort((a, b) => b.winRate - a.winRate || b.games - a.games || b.key.localeCompare(a.key));
 
@@ -355,6 +417,7 @@ export async function runStatistics({
   armyPool,
   matchesPerPair = 4,
   totalMatches = null,
+  armyMode = 'pool',
   terrain = 'rotazione',
   scenario = 'rotazione',
   seed = 1,
@@ -370,6 +433,7 @@ export async function runStatistics({
   // Con totalMatches le coppie si ripetono a rotazione fino a raggiungere esattamente il numero richiesto
   const total = totalMatches != null ? Math.max(0, Math.floor(totalMatches)) : pairList.length * matchesPerPair;
   const initialRatings = Object.fromEntries(contenders.map(c => [c.id, c.rating]));
+  const assigned = armyMode === 'fixed' ? assignFixedArmies(contenders, armyPool, seed) : null;
   const records = [];
   const started = Date.now();
 
@@ -378,13 +442,16 @@ export async function runStatistics({
     const [i, j] = pairList[k % pairList.length];
     const cycle = Math.floor(k / pairList.length);
     const flip = cycle % 2 === 1;
+    const s0 = flip ? j : i;
+    const s1 = flip ? i : j;
     const seedVal = seed + 1009 * (k + 1);
     const rng = mulberry32(seedVal);
     const rec = simulateMatch({
       contenders,
       armyPool,
-      side0: flip ? j : i,
-      side1: flip ? i : j,
+      side0: s0,
+      side1: s1,
+      pair: assigned ? [assigned[s0], assigned[s1]] : null,
       terrain: terrain === 'rotazione' ? ALL_TERRAINS[Math.floor(rng() * ALL_TERRAINS.length)] : terrain,
       scenario: scenario === 'rotazione' ? ALL_SCENARIOS[Math.floor(rng() * ALL_SCENARIOS.length)] : scenario,
       seed: seedVal,
@@ -407,6 +474,12 @@ export async function runStatistics({
   stats.format = 'statistiche';
   stats.matchesPerPair = matchesPerPair;
   stats.totalMatches = total;
+  stats.armyMode = armyMode;
+  stats.assignedArmies = assigned
+    ? Object.fromEntries(contenders.map((c, i) => [c.id, {
+      name: assigned[i].name, faction: assigned[i].faction, formatPA: assigned[i].formatPA,
+    }]))
+    : null;
   stats.aborted = Boolean(signal?.aborted);
   stats.roster = contenders.map(c => ({ id: c.id, name: c.name, icon: c.icon, color: c.color }));
   return stats;
@@ -419,6 +492,7 @@ export async function runTournament({
   armyPool,
   format = 'elimination',
   bestOf = 3,
+  armyMode = 'pool',
   terrain = 'rotazione',
   scenario = 'rotazione',
   seed = 1,
@@ -431,6 +505,7 @@ export async function runTournament({
   const records = [];
   const rounds = [];
   const started = Date.now();
+  const assigned = armyMode === 'fixed' ? assignFixedArmies(contenders, armyPool, seed) : null;
   let matchIdx = 0;
   const totalMatches = format === 'round-robin'
     ? (contenders.length * (contenders.length - 1) / 2) * bestOf
@@ -444,13 +519,16 @@ export async function runTournament({
     let gameNo = 0;
     while (gameNo < bestOf && wins[0] < needed && wins[1] < needed) {
       const flip = gameNo % 2 === 1;
+      const s0 = flip ? idxB : idxA;
+      const s1 = flip ? idxA : idxB;
       const seedVal = seed + 1009 * (++matchIdx);
       const rng = mulberry32(seedVal);
       const rec = simulateMatch({
         contenders,
         armyPool,
-        side0: flip ? idxB : idxA,
-        side1: flip ? idxA : idxB,
+        side0: s0,
+        side1: s1,
+        pair: assigned ? [assigned[s0], assigned[s1]] : null,
         terrain: terrain === 'rotazione' ? ALL_TERRAINS[Math.floor(rng() * ALL_TERRAINS.length)] : terrain,
         scenario: scenario === 'rotazione' ? ALL_SCENARIOS[Math.floor(rng() * ALL_SCENARIOS.length)] : scenario,
         seed: seedVal,
@@ -542,6 +620,12 @@ export async function runTournament({
     format: 'tournament',
     tournamentFormat: format,
     bestOf,
+    armyMode,
+    assignedArmies: assigned
+      ? Object.fromEntries(contenders.map((c, i) => [c.id, {
+        name: assigned[i].name, faction: assigned[i].faction, formatPA: assigned[i].formatPA,
+      }]))
+      : null,
     roster: contenders.map(c => ({ id: c.id, name: c.name, icon: c.icon, color: c.color })),
     rounds,
     champion: championIdx !== null && championIdx >= 0 ? contenders[championIdx] : null,

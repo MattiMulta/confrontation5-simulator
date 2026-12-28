@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { UNITS } from '../src/data/units.js';
 import { MYSTIC } from '../src/data/mystic.js';
 import {
-  PERSONALITIES, createContenders, buildArmyPool,
+  PERSONALITIES, createContenders, buildArmyPool, assignFixedArmies,
   simulateMatch, runStatistics, runTournament, aggregateStats,
 } from '../src/engine/arena.js';
 import { createBrain } from '../src/engine/learningAi.js';
@@ -138,6 +138,39 @@ test('arena: torneo con serie lunghe (best-of 11) rispetta il limite di partite'
   assert.ok(res.rounds[0].ties[0].matches.length <= 11);
   assert.equal(res.stats.totals.matches, res.rounds[0].ties[0].matches.length);
   assert.ok(res.champion);
+});
+
+test('arena: ogni IA associa le armate usate e supporta armata fissa dedicata', async () => {
+  const cs = createContenders({ count: 4, seed: 29 });
+  const stats = await runStatistics({
+    contenders: cs, armyPool: pool, totalMatches: 12, seed: 55,
+    armyMode: 'fixed', yieldFrame: false,
+  });
+  assert.equal(stats.armyMode, 'fixed');
+  assert.equal(Object.keys(stats.assignedArmies).length, 4);
+  for (const r of stats.contenders) {
+    assert.equal(r.armiesUsed.length, 1);
+    assert.equal(r.armiesUsed[0].games, r.games);
+    assert.equal(r.armiesUsed[0].name, stats.assignedArmies[r.id].name);
+    assert.equal(r.factionsUsed.length, 1);
+    assert.equal(r.primaryArmy.name, stats.assignedArmies[r.id].name);
+  }
+  const fixed = assignFixedArmies(cs, pool, 55);
+  assert.equal(new Set(fixed.map(e => e.id)).size, 4);
+
+  const rot = await runStatistics({
+    contenders: cs, armyPool: pool, totalMatches: 12, seed: 55,
+    armyMode: 'pool', yieldFrame: false,
+  });
+  assert.equal(rot.assignedArmies, null);
+  assert.ok(rot.contenders.some(r => r.armiesUsed.length > 1), 'la rotazione deve far provare più armate');
+  for (const r of rot.contenders) {
+    assert.equal(r.armiesUsed.reduce((s, a) => s + a.games, 0), r.games);
+    assert.ok(r.armiesUsed.every(a => a.name && a.faction));
+  }
+  const rec = rot.records[0];
+  assert.ok(rec.armyIds[0] && rec.armyIds[1]);
+  assert.ok(rec.formats.length === 2 && rec.styles.length === 2);
 });
 
 test('arena: interruzione tramite AbortController restituisce risultati parziali', async () => {

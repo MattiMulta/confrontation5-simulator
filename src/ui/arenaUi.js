@@ -32,6 +32,7 @@ export function initArenaUi({
     includeLocal: true,
     continueSaved: true,
     formatPA: '200',
+    armyMode: 'pool',
     presetsOnly: false,
     terrain: 'rotazione',
     scenario: 'rotazione',
@@ -138,6 +139,9 @@ export function initArenaUi({
         <label class="field"><span>Formato armate</span>${sel('formatPA', [
           ['100', '100 PA'], ['200', '200 PA'], ['400', '400 PA'], ['misto', 'Misto 100/200/400'],
         ], cfg.formatPA)}</label>
+        <label class="field"><span>Armate per IA</span>${sel('armyMode', [
+          ['pool', 'Rotazione casuale'], ['fixed', 'Armata fissa per IA'],
+        ], cfg.armyMode)}</label>
         <label class="field"><span>Terreno</span>${sel('terrain', terrainOpts, cfg.terrain)}</label>
         <label class="field"><span>Scenario</span>${sel('scenario', scenarioOpts, cfg.scenario)}</label>
         <label class="field"><span>Seme (opzionale)</span>
@@ -241,6 +245,7 @@ export function initArenaUi({
       armyPool,
       terrain: cfg.terrain,
       scenario: cfg.scenario,
+      armyMode: cfg.armyMode,
       seed,
       signal: controller.signal,
     };
@@ -302,11 +307,24 @@ export function initArenaUi({
     return (form || []).map(c => `<span class="form-badge ${c === 'V' ? 'win' : c === 'S' ? 'loss' : 'draw'}">${c}</span>`).join('');
   }
 
+  function armyCell(r) {
+    const list = r.armiesUsed || [];
+    if (!list.length) return '<td class="army-cell">—</td>';
+    const label = a => `${a.faction} · ${a.name}`;
+    const tip = list.map(a => `${label(a)}: ${a.games}P, ${a.wins}V (${pct(a.winRate)})`).join('\n');
+    if (list.length === 1) {
+      const a = list[0];
+      return `<td class="army-cell" title="${esc(tip)}"><b>${esc(label(a))}</b></td>`;
+    }
+    const shown = list.slice(0, 2).map(a => `${esc(label(a))} <small>×${a.games}</small>`).join('<br>');
+    return `<td class="army-cell" title="${esc(tip)}">${shown}${list.length > 2 ? `<br><small>+${list.length - 2} altre</small>` : ''}</td>`;
+  }
+
   function standingsTable(rows, compact = false, { points = false } = {}) {
     return `
       <table class="arena-table">
         <thead><tr>
-          <th>#</th><th>IA</th><th>Ptg</th><th>V</th><th>S</th><th>P</th>
+          <th>#</th><th>IA</th>${compact ? '' : '<th>Armata/i</th>'}<th>Ptg</th><th>V</th><th>S</th><th>P</th>
           <th>Vittorie</th>${points ? '<th>Punti</th>' : ''}<th>Rating</th>
           ${compact ? '' : '<th>PV medi</th><th>Turni</th><th>Uccisioni</th><th>Ultime 10</th>'}
         </tr></thead>
@@ -314,6 +332,7 @@ export function initArenaUi({
           ${rows.map((r, i) => `<tr>
             <td class="pos">${i + 1}</td>
             <td><span class="dot" style="background:${r.color}"></span>${esc(r.icon)} ${esc(r.name)}</td>
+            ${compact ? '' : armyCell(r)}
             <td>${r.games}</td><td class="val-ok">${r.wins}</td><td class="val-err">${r.losses}</td><td>${r.draws}</td>
             <td><b>${pct(r.winRate)}</b></td>
             ${points ? `<td>${r.points}</td>` : ''}
@@ -449,17 +468,38 @@ export function initArenaUi({
       </table>`;
   }
 
+  function aiArmiesView(stats) {
+    const fixed = Boolean(stats.assignedArmies);
+    const rows = stats.contenders.flatMap(c => (c.armiesUsed || []).map(a => ({ c, a })));
+    return `
+      <p class="arena-note">${fixed
+        ? 'Ogni IA ha giocato con la propria armata dedicata per tutta la sessione.'
+        : 'Con la rotazione casuale ogni IA prova armate diverse dal pool: sotto trovi ogni armata usata da ciascuna IA, con partite e vittorie.'}</p>
+      <div class="table-scroll"><table class="arena-table">
+        <thead><tr><th>IA</th><th>Fazione</th><th>Armata</th><th>Formato</th><th>Partite</th><th>V</th><th>S</th><th>P</th><th>Vittorie %</th><th>PV medi</th><th>Diff. PV</th></tr></thead>
+        <tbody>${rows.map(({ c, a }) => `<tr>
+          <td><span class="dot" style="background:${c.color}"></span>${esc(c.icon)} ${esc(c.name)}</td>
+          <td>${esc(a.faction)}</td><td><b>${esc(a.name)}</b></td>
+          <td>${a.formatPA ? `${a.formatPA} PA` : 'Preset'}</td>
+          <td>${a.games}</td><td class="val-ok">${a.wins}</td><td class="val-err">${a.losses}</td><td>${a.draws}</td>
+          <td><b>${pct(a.winRate)}</b></td><td>${a.avgVp}</td>
+          <td class="${a.avgVpDiff >= 0 ? 'val-ok' : 'val-err'}">${a.avgVpDiff >= 0 ? '+' : ''}${a.avgVpDiff}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>`;
+  }
+
   function matchesView(records) {
     if (!records.length) return '<p class="arena-note">Nessuna partita simulata.</p>';
     const icon = w => w === 0 ? 'A' : w === 1 ? 'B' : '=';
     return `<div class="table-scroll"><table class="arena-table matches">
-      <thead><tr><th>#</th><th>Vincitore</th><th>Scontro</th><th>PV</th><th>Armate</th><th>Terreno / Scenario</th><th>Turni</th><th>Tempo</th></tr></thead>
+      <thead><tr><th>#</th><th>Vincitore</th><th>Scontro (A vs B)</th><th>PV</th><th>Armata A / Armata B</th><th>Terreno / Scenario</th><th>Turni</th><th>Tempo</th></tr></thead>
       <tbody>${records.slice().reverse().slice(0, 120).map((r, i) => `<tr>
         <td>${records.length - i}</td>
         <td class="${r.winner === 0 ? 'side-a' : r.winner === 1 ? 'side-b' : ''}"><b>${icon(r.winner)}</b> ${r.winner === null ? 'Pareggio' : esc(r.names[r.winner])}</td>
         <td>${esc(r.names[0])} vs ${esc(r.names[1])}</td>
         <td><b>${r.vp[0]}–${r.vp[1]}</b></td>
-        <td><small>${esc(r.armies[0])}<br>${esc(r.armies[1])}</small></td>
+        <td><small><span class="side-a">A:</span> ${esc(r.armies[0])} <i>(${esc(r.factions[0])})</i><br>
+          <span class="side-b">B:</span> ${esc(r.armies[1])} <i>(${esc(r.factions[1])})</i></small></td>
         <td><small>${esc(r.terrain)} · ${esc(r.scenario)}</small></td>
         <td>${r.turns}</td><td>${fmtMs(r.durationMs)}</td>
       </tr>`).join('')}</tbody>
@@ -497,12 +537,13 @@ export function initArenaUi({
     const tabs = mode === 'tournament'
       ? [['tabellone', '🏆 Tabellone'], ['classifica', '📋 Classifica']]
       : [['classifica', '📋 Classifica']];
-    tabs.push(['scontri', '⚔ Scontri diretti'], ['armate', '🛡 Armate & Fazioni'], ['andamento', '📈 Andamento'], ['partite', '📜 Partite']);
+    tabs.push(['ia-armate', '🎯 IA & Armate'], ['scontri', '⚔ Scontri diretti'], ['armate', '🛡 Armate & Fazioni'], ['andamento', '📈 Andamento'], ['partite', '📜 Partite']);
     if (!tabs.some(t => t[0] === activeTab)) activeTab = tabs[0][0];
 
     const content = {
       tabellone: () => bracketView(result),
       classifica: () => standingsTable(stats.contenders, false, { points: mode === 'tournament' }),
+      'ia-armate': () => aiArmiesView(stats),
       scontri: () => h2hView(stats),
       armate: () => armyStatsView(stats),
       andamento: () => trendView(stats),

@@ -461,6 +461,7 @@ canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
 .arena-table .diag { color: #5d584e; text-align: center; }
 .arena-table .side-a { color: var(--side0); }
 .arena-table .side-b { color: var(--side1); }
+.arena-table .army-cell { white-space: normal; min-width: 150px; font-size: 11px; line-height: 1.3; }
 .arena-table small { color: var(--muted); }
 .arena-table.h2h th:not(:first-child) { text-align: center; }
 .arena-table.h2h td:not(:first-child) { text-align: center; }
