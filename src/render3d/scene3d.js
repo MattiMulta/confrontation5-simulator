@@ -33,7 +33,7 @@ export class Scene3D {
     this.scene.fog = new THREE.FogExp2(0x353e4a, 0.0018);
 
     this.camera = new THREE.PerspectiveCamera(44, w / h, 0.5, 400);
-    this.camera.position.set(0, 80, 74);
+    this.camera.position.set(0, 72, 62);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -214,6 +214,8 @@ export class Scene3D {
     });
 
     this._onResize = () => this.resize();
+    this._ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.resize()) : null;
+    if (this._ro) this._ro.observe(this.container);
     this._onEndDrag = () => {
       if (this.dragUid) {
         this.dragUid = null;
@@ -243,7 +245,7 @@ export class Scene3D {
       this.camera.position.set(0, 56, -78);
       this.controls.target.set(0, 0, -10);
     } else {
-      this.camera.position.set(0, 82, 72);
+      this.camera.position.set(0, 72, 62);
       this.controls.target.set(0, 0, 0);
     }
     this.controls.update();
@@ -594,6 +596,7 @@ export class Scene3D {
   dispose() {
     this.disposed = true;
     window.removeEventListener('resize', this._onResize);
+    if (this._ro) this._ro.disconnect();
     window.removeEventListener('pointerup', this._onEndDrag);
     window.removeEventListener('pointercancel', this._onEndDrag);
     this.controls.dispose();

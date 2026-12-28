@@ -28,6 +28,8 @@ import {
 import { validateArmy, spellBudget, parseOfficinaProfiles, importExternalArmyJson } from './src/engine/armyBuilder.js';
 import { artifactsForUnit } from './src/engine/artifacts.js';
 import { affiliationsForFaction } from './src/engine/affiliations.js';
+import { virtuesForUnit } from './src/engine/virtues.js';
+import { specialsForUnit, specialCost } from './src/engine/specials.js';
 import { GENERATOR_QUESTIONS, generateArmyFromAnswers } from './src/engine/armyGenerator.js';
 import { botStep, botCombatOptions, DIFFICULTY_LABELS } from './src/engine/bot.js';
 import {
@@ -893,6 +895,8 @@ function renderSelected() {
   if (m.isBeliever) flags.push(`<span class="tag">F.T. ${m.ft ?? 0} (Fede ${m.fede ?? 0})</span>`);
   if (m.affiliation) flags.push(`<span class="tag gold">${m.affiliation}</span>`);
   if (m.artifacts?.length) flags.push(...m.artifacts.map(a => `<span class="tag gold">⚱ ${a}</span>`));
+  if (m.virtues?.length) flags.push(...m.virtues.map(v => `<span class="tag ok">☩ ${v}</span>`));
+  if (m.specials?.length) flags.push(...m.specials.map(sp => `<span class="tag gold">★ ${sp}</span>`));
   if (m.activeEffects?.length) flags.push(...m.activeEffects.map(e => `<span class="tag ok">${e.name}</span>`));
   const cor = effectiveCor(state, m), dis = effectiveDis(state, m);
   const cpLabel = p.pau != null ? `PAU ${p.pau}` : `${cor.stat}${cor.bonus ? `+${cor.bonus}` : ''}`;
@@ -1162,6 +1166,33 @@ function renderBuilder() {
           renderBuilder();
         };
         r.appendChild(mSel);
+        const vList = virtuesForUnit(u, army.faction || u.faction);
+        if (vList.length) {
+          const vSel = document.createElement('select');
+          vSel.innerHTML = '<option value="">+ Virtù</option>' +
+            vList.map(v => `<option value="${v.name}">${v.name} (${v.cost} PA)</option>`).join('');
+          vSel.onchange = () => {
+            if (!vSel.value) return;
+            entry.virtues = entry.virtues || [];
+            if (!entry.virtues.includes(vSel.value)) entry.virtues.push(vSel.value);
+            renderBuilder();
+          };
+          r.appendChild(vSel);
+        }
+      }
+      // Capacità Speciali (v3.5)
+      const spList = specialsForUnit(u, army.faction || u.faction, army.affiliation);
+      if (spList.length) {
+        const spSel = document.createElement('select');
+        spSel.innerHTML = '<option value="">+ Speciale</option>' +
+          spList.map(sp => `<option value="${sp.name}">${sp.name} (${specialCost(sp.name, u)} PA)</option>`).join('');
+        spSel.onchange = () => {
+          if (!spSel.value) return;
+          entry.specials = entry.specials || [];
+          if (!entry.specials.includes(spSel.value)) entry.specials.push(spSel.value);
+          renderBuilder();
+        };
+        r.appendChild(spSel);
       }
       // Artefatti (per Personaggi o chi possiede Artefatto/X)
       if (u.isCharacter || /Artefatto/i.test(u.abilities || '')) {
@@ -1182,12 +1213,14 @@ function renderBuilder() {
       addBtn(r, '+', () => { entry.count++; renderBuilder(); });
       addBtn(r, '×', () => { army.entries.splice(idx, 1); renderBuilder(); }, 'danger');
       ros.appendChild(r);
-      if (entry.spells?.length || entry.miracles?.length || entry.artifacts?.length) {
+      if (entry.spells?.length || entry.miracles?.length || entry.artifacts?.length || entry.virtues?.length || entry.specials?.length) {
         const sub = document.createElement('div');
         sub.style.cssText = 'font-size:11px;color:#b8c7e0;padding-left:8px;';
         sub.textContent = [
           ...(entry.spells || []).map(s => `✦${s}`),
           ...(entry.miracles || []).map(m => `✧${m}`),
+          ...(entry.virtues || []).map(v => `☩${v}`),
+          ...(entry.specials || []).map(sp => `★${sp}`),
           ...(entry.artifacts || []).map(a => `⚱${a}`),
         ].join(' · ');
         ros.appendChild(sub);
@@ -1503,6 +1536,16 @@ el('menuToggleBtn').onclick = () => {
   el('menuToggleBtn').textContent = collapsed ? '☰ Setup ▸' : '☰ Setup ▾';
   if (scene3d) scene3d.resize();
 };
+
+const expandBoardBtn = el('expandBoardBtn');
+if (expandBoardBtn) {
+  expandBoardBtn.onclick = () => {
+    const expanded = el('gameShell').classList.toggle('board-expanded');
+    expandBoardBtn.classList.toggle('active', expanded);
+    expandBoardBtn.textContent = expanded ? '🗗 Riduci' : '⛶ Espandi';
+    if (scene3d) requestAnimationFrame(() => scene3d.resize());
+  };
+}
 
 // ---------- Menu Iniziale ----------
 let startSelectedMode = 'vs-ai';

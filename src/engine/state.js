@@ -4,6 +4,8 @@ import { resolveScenario, selectGeneralUid } from './scenarios.js';
 import { positionFree, nudgeFree } from './geometry.js';
 import { parseArtifactEffect, parseEquipment } from './artifacts.js';
 import { applyAffiliationEffectsToModel } from './affiliations.js';
+import { applyVirtuesToModel } from './virtues.js';
+import { collectSpecialEffects } from './specials.js';
 
 export const GEM_ELEMENTS = Object.freeze(['luce', 'tenebre', 'aria', 'fuoco', 'terra', 'acqua']);
 
@@ -198,9 +200,20 @@ export function createModel(profile, side, cardId, index, pos, opts = {}) {
     if (eff.manaBonus) manaBonus += eff.manaBonus;
   }
 
+  const specials = opts.specials ? [...opts.specials] : [];
+  const specEff = collectSpecialEffects(specials, profile);
+  if (specEff.abilities) extraAbilities += '; ' + specEff.abilities;
+  if (specEff.equip) Object.assign(equipFlags, specEff.equip);
+  for (const [k, v] of Object.entries(specEff.statMods)) artifactStatMods[k] = (artifactStatMods[k] || 0) + v;
+  for (const [k, v] of Object.entries(specEff.rollMods)) artifactRollMods[k] = (artifactRollMods[k] || 0) + v;
+  const effectiveProfile = (Object.keys(specEff.statOverrides).length || specEff.rangedOverride)
+    ? { ...profile, ...specEff.statOverrides, ...(specEff.rangedOverride ? { ranged: specEff.rangedOverride } : {}) }
+    : profile;
+
   const abilities = parseAbilities((profile.abilities || '') + extraAbilities);
   if (equipFlags.steed) abilities.steed = true;
   if (equipFlags.lance && abilities.inChargeStr == null) abilities.inChargeStr = 1;
+  if (specEff.flags.chargeStrBonus) abilities.inChargeStr = (abilities.inChargeStr || 0) + specEff.flags.chargeStrBonus;
   const dominatedElements = parseDominatedElements(profile.abilities || '');
   const asp = profile.asp ? String(profile.asp).split(/[\s+,/\\]+/).map(Number).filter(n => !Number.isNaN(n)) : [];
   const initMana = profile.pot != null ? profile.pot + manaBonus : 0;
@@ -208,10 +221,14 @@ export function createModel(profile, side, cardId, index, pos, opts = {}) {
     uid: `${side}-${cardId}-${index}`,
     side,
     cardId,
-    profile,
+    profile: effectiveProfile,
     abilities,
     equipFlags,
     artifacts,
+    specials,
+    specialFlags: { ...specEff.flags },
+    virtues: [],
+    virtueEffects: {},
     artifactPotions,
     artifactCurative,
     affiliation: opts.affiliation || null,
@@ -271,6 +288,14 @@ export function createModel(profile, side, cardId, index, pos, opts = {}) {
     durableEffects: [],
   };
   if (opts.affiliation) applyAffiliationEffectsToModel(model, opts.affiliation);
+  if (opts.virtues?.length) {
+    applyVirtuesToModel(model, opts.virtues);
+    if (model.virtueEffects.aspectBonus) {
+      model.fede += model.virtueEffects.aspectBonus;
+      model.faith += model.virtueEffects.aspectBonus;
+      model.ft += model.virtueEffects.aspectBonus;
+    }
+  }
   attachManaAccessors(model);
   return model;
 }
@@ -347,6 +372,8 @@ export function createGame({ armies, units, seed = null, terrain = 'vuoto', scen
       for (let i = 0; i < count; i++) {
         const m = createModel(profile, side, cardId, i, positions[i] || defaultDeployment(side, 1, idx, 1)[0], {
           artifacts: entry.artifacts,
+          virtues: entry.virtues,
+          specials: entry.specials,
           affiliation: army.affiliation || null,
         });
         m.spells = entry.spells || [];

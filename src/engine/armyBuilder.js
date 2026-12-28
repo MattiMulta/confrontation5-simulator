@@ -1,5 +1,7 @@
 // Validazione composizione armata C5 (formati 100 / 200 / 400 / 600 / 800 PA) + affiliazioni + artefatti + importazione Costruttore/Officina
 import { computeAffiliationEntryCost } from './affiliations.js';
+import { findVirtue, isVirtueEligible } from './virtues.js';
+import { findSpecial, isSpecialEligible } from './specials.js';
 
 const norm = s => String(s || '')
   .toLowerCase()
@@ -21,10 +23,39 @@ export function validateArmy(army, unitsMap, formatPA = 200) {
     const u = unitsMap.get(entry.profileId);
     if (!u) { errors.push(`Profilo mancante: ${entry.profileId}`); continue; }
     const count = Math.max(1, Number(entry.count) || 1);
-    const affInfo = computeAffiliationEntryCost(army.affiliation, army.faction || u.faction, u, entry.artifacts || []);
+    const affInfo = computeAffiliationEntryCost(
+      army.affiliation,
+      army.faction || u.faction,
+      u,
+      entry.artifacts || [],
+      entry.virtues || [],
+      entry.specials || []
+    );
     const unitCost = Math.max(1, u.cost + affInfo.unitDelta);
-    const entryCost = unitCost * count + (affInfo.artTotal || 0);
+    const entryCost = unitCost * count + (affInfo.artTotal || 0) + ((affInfo.virtueTotal || 0) + (affInfo.specialTotal || 0)) * count;
     totalCost += entryCost;
+    if ((entry.virtues || []).length > 0) {
+      if (!u.asp) {
+        errors.push(`${u.name}: le Virtù sono riservate ai Fedeli`);
+      } else {
+        for (const vName of entry.virtues) {
+          const v = findVirtue(vName);
+          if (!v) errors.push(`${u.name}: Virtù sconosciuta (${vName})`);
+          else if (!isVirtueEligible(v, u, army.faction || u.faction)) {
+            errors.push(`${u.name}: Virtù non ammessa (${v.name})`);
+          }
+        }
+      }
+    }
+    if ((entry.specials || []).length > 0) {
+      for (const sName of entry.specials) {
+        const sp = findSpecial(sName);
+        if (!sp) errors.push(`${u.name}: Capacità speciale sconosciuta (${sName})`);
+        else if (!isSpecialEligible(sp, u, army.faction || u.faction, army.affiliation)) {
+          errors.push(`${u.name}: Capacità speciale non ammessa (${sp.name})`);
+        }
+      }
+    }
     if (unitCost > formatPA * 0.5) {
       errors.push(`${u.name} (${unitCost} PA) supera il 50% del formato (${formatPA * 0.5} PA)`);
     }

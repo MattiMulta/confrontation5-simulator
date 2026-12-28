@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=3" />
   <script type="importmap">
   {
     "imports": {
@@ -275,7 +275,10 @@
     <section class="board-col">
       <div class="status-bar">
         <div id="turnInfo" class="turn-info">Turno 1 — Schieramento</div>
-        <div id="deckInfo" class="deck-info"></div>
+        <div class="status-right">
+          <div id="deckInfo" class="deck-info"></div>
+          <button id="expandBoardBtn" class="pill expand-btn" title="Espandi o riduci il campo di battaglia">⛶ Espandi</button>
+        </div>
       </div>
       <div class="canvas-wrap">
         <canvas id="board" width="480" height="960" class="hidden"></canvas>
@@ -385,6 +388,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=2"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>

@@ -1,5 +1,7 @@
 import { AFFILIATIONS, AFFILIATION_COSTS } from '../data/affiliations.js';
 import { normalizeFactionName, artifactCost } from './artifacts.js';
+import { virtueCost } from './virtues.js';
+import { specialCost } from './specials.js';
 
 const norm = s => String(s || '')
   .toLowerCase()
@@ -39,14 +41,25 @@ function matchesQualifier(q, profile) {
   return hay.includes(t);
 }
 
-export function computeAffiliationEntryCost(affiliationName, faction, profile, artifacts = []) {
-  if (!affiliationName) return { unitDelta: 0, artifactDiscount: 0, halveArtifacts: false, extraArtifactSlots: 0 };
+export function computeAffiliationEntryCost(affiliationName, faction, profile, artifacts = [], virtues = [], specials = []) {
+  if (!affiliationName) {
+    const artTotal = (artifacts || []).reduce((s, a) => s + artifactCost(a, faction), 0);
+    const virtueTotal = (virtues || []).reduce((s, v) => s + virtueCost(v), 0);
+    const specialTotal = (specials || []).reduce((s, sp) => s + specialCost(sp, profile), 0);
+    return { unitDelta: 0, artTotal, virtueTotal, specialTotal, artifactDiscount: 0, virtueDiscount: 0, halveArtifacts: false, extraArtifactSlots: 0 };
+  }
   const book = normalizeFactionName(faction);
   const entry = AFFILIATION_COSTS[book]?.[affiliationName] || AFFILIATION_COSTS[faction]?.[affiliationName];
-  if (!entry) return { unitDelta: 0, artifactDiscount: 0, halveArtifacts: false, extraArtifactSlots: 0 };
+  if (!entry) {
+    const artTotal = (artifacts || []).reduce((s, a) => s + artifactCost(a, faction), 0);
+    const virtueTotal = (virtues || []).reduce((s, v) => s + virtueCost(v), 0);
+    const specialTotal = (specials || []).reduce((s, sp) => s + specialCost(sp, profile), 0);
+    return { unitDelta: 0, artTotal, virtueTotal, specialTotal, artifactDiscount: 0, virtueDiscount: 0, halveArtifacts: false, extraArtifactSlots: 0 };
+  }
 
   let unitDelta = 0;
   let artifactDiscount = 0;
+  let virtueDiscount = 0;
   let halveArtifacts = false;
   let extraArtifactSlots = 0;
 
@@ -64,7 +77,10 @@ export function computeAffiliationEntryCost(affiliationName, faction, profile, a
       const d = val * (r.stat.mul || 1) + (r.stat.add || 0);
       unitDelta += d;
     } else if (r.tipo === 'sconto_equip' && (!r.soloPersonaggi || profile.isCharacter) && (!r.soloFedeli || profile.asp)) {
-      artifactDiscount += Number(r.valore) || 0;
+      const targets = r.su || ['artefatti'];
+      const disc = r.valoreDa === 'rango' ? 1 : (Number(r.valore) || 0);
+      if (targets.includes('artefatti')) artifactDiscount += disc;
+      if (targets.includes('virtu')) virtueDiscount += disc;
     } else if (r.tipo === 'dimezza_artefatti') {
       halveArtifacts = true;
     } else if (r.tipo === 'artefatto_piu' && (!r.soloPersonaggi || profile.isCharacter)) {
@@ -80,7 +96,16 @@ export function computeAffiliationEntryCost(affiliationName, faction, profile, a
     artTotal += c;
   }
 
-  return { unitDelta, artTotal, artifactDiscount, halveArtifacts, extraArtifactSlots };
+  let virtueTotal = 0;
+  for (const vName of virtues || []) {
+    let c = virtueCost(vName);
+    if (virtueDiscount > 0 && c > 0) c = Math.max(1, c - virtueDiscount);
+    virtueTotal += c;
+  }
+
+  const specialTotal = (specials || []).reduce((s, sp) => s + specialCost(sp, profile), 0);
+
+  return { unitDelta, artTotal, virtueTotal, specialTotal, artifactDiscount, virtueDiscount, halveArtifacts, extraArtifactSlots };
 }
 
 export function applyAffiliationEffectsToModel(model, affiliationName) {

@@ -157,7 +157,7 @@ test('server.mjs serve catalogo, STL sciolti e voci ZIP con downsampling', async
   assert.ok(ready, 'server non avviato');
 
   const cat = await (await fetch(`${base}/assets/models/stl-catalog.json`)).json();
-  assert.equal(cat.stats.units, 1024);
+  assert.equal(cat.stats.units, 1143);
 
   const zipUrl = `${base}/models/Pack/MINI.ZIP!MINI/hero%201.stl?maxTri=2000`;
   const zipRes = await fetch(zipUrl);

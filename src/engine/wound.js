@@ -141,6 +141,7 @@ export function applyWounds(model, woundResult, state = null) {
     w = Math.max(0, w - ignore);
   }
   model.wounds += w;
+  model.totalWoundsTaken = (model.totalWoundsTaken || 0) + w;
   if (woundResult.stordito && !model.abilities?.robust) model.stordito = true;
   if (model.wounds >= model.profile.wounds) {
     if (model.abilities?.fierce) {

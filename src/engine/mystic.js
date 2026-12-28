@@ -73,8 +73,10 @@ export function believerRank(model) {
 export function faithAuraRadius(model) {
   const raw = model.abilities?.raw || '';
   const m = raw.match(/(?:Fede|Aura|Arin|Danu|Yllia|Ylia|Uren|Khor|Fera|Sciacallo|Luce|Tenebre|Destino|Vile-Tis|Elokani|Grifone|Arh-Tolth)[^;\d]*\/\s*(\d+(?:[.,]\d+)?)/i);
-  if (m) return parseFloat(m[1].replace(',', '.'));
-  return 10;
+  const base = m ? parseFloat(m[1].replace(',', '.')) : 10;
+  const ve = model.virtueEffects || {};
+  const bonus = (ve.auraBonus || 0) + (ve.penitenceAuraPerWound ? ve.penitenceAuraPerWound * (model.totalWoundsTaken ?? model.wounds ?? 0) : 0);
+  return base + bonus;
 }
 
 export function isIconoclast(model) {
@@ -300,14 +302,16 @@ export function distributeFaith(state) {
       if (!o.alive || o.uid === m.uid) return false;
       if (o.profile.dis == null) return false;
       const ab = o.abilities?.raw || '';
-      if (/Senza\s*Patria|Elemental|Famiglio|Evocat/i.test(ab)) return false;
+      if (/Elemental|Famiglio|Evocat/i.test(ab)) return false;
+      if (/Senza\s*Patria/i.test(ab) && !(m.virtueEffects?.missionAllBelievers && !iconoclast)) return false;
       if (iconoclast) return o.side !== m.side;
+      if (m.virtueEffects?.missionAllBelievers && o.side === m.side) return true;
       return o.side === m.side && o.profile.faction === m.profile.faction;
     };
 
     const followers = aliveModels(state).filter(o => eligibleFollower(o) && baseDistance(m, o) <= radius);
     let fixed = spec.fixed;
-    if (isPureBeliever(m) && inMelee) fixed = Math.max(0, fixed - 1);
+    if (isPureBeliever(m) && inMelee && !m.virtueEffects?.ignoreMeleeFaithPenalty) fixed = Math.max(0, fixed - 1);
     const followerPts = Math.ceil(followers.length / spec.group);
     m.ft = fixed + followerPts;
     log(state, `${short(m)} (${rank}, aura ${radius} cm) genera ${m.ft} F.T. (${followers.length} seguaci)`);
@@ -958,7 +962,9 @@ export function invokeMiracle(state, believer, miracleOrName, targetOrUid = null
   if (!target || !target.alive) return { ok: false, reason: 'Bersaglio non valido' };
 
   believer.castThisTurn = believer.castThisTurn || [];
-  if (believer.castThisTurn.includes(miracle.name)) {
+  const castCount = believer.castThisTurn.filter(n => n === miracle.name).length;
+  const maxCasts = believer.virtueEffects?.perseverance && (believer.perseveranceMiracle || believer.miracles?.[0]) === miracle.name ? 2 : 1;
+  if (castCount >= maxCasts) {
     return { ok: false, reason: `${miracle.name} già invocato in questo turno` };
   }
   state.turnMiracleHits = state.turnMiracleHits || new Set();
@@ -983,7 +989,11 @@ export function invokeMiracle(state, believer, miracleOrName, targetOrUid = null
   }
 
   const difficulty = resolveDifficulty(miracle, believer, target, opts.freeDifficulty);
-  const fervor = parseFervor(miracle, opts.fervor);
+  const rawFervor = parseFervor(miracle, opts.fervor);
+  const fervorDisc = (believer.virtueEffects?.fervorDiscount && !/speciale|x/i.test(String(miracle.Fervore || '')))
+    ? believer.virtueEffects.fervorDiscount
+    : 0;
+  const fervor = rawFervor > 0 ? Math.max(1, rawFervor - fervorDisc) : 0;
   const reinforce = Math.max(0, opts.reinforce ?? 0);
   const totalFt = fervor + reinforce;
   if ((believer.ft ?? 0) < totalFt) return { ok: false, reason: `F.T. insufficiente (${believer.ft ?? 0}/${totalFt})` };
@@ -996,19 +1006,21 @@ export function invokeMiracle(state, believer, miracleOrName, targetOrUid = null
     return { ok: true, success: false, outOfRange: true };
   }
 
-  // Censura avversaria
+  // Censura avversaria (Virtù Volontà: costa 2 F.T. per -1)
+  const censorCostPerPoint = believer.virtueEffects?.willCensureCost || 1;
   let censorFt = opts.censorFt ?? 0;
   let censor = null;
   if ((opts.censorMode ?? 'auto') !== 'none') {
     censor = opts.censor || findCensorBeliever(state, believer);
     if (censor && censorFt === 0 && (opts.censorMode ?? 'auto') === 'auto'
-        && (censor.ft ?? 0) >= 2 && target.side !== believer.side) {
+        && (censor.ft ?? 0) >= censorCostPerPoint + 1 && target.side !== believer.side) {
       censorFt = 1;
     }
   }
-  if (censor && censorFt > 0 && (censor.ft ?? 0) >= censorFt) {
-    censor.ft -= censorFt;
-    log(state, `${short(censor)} applica Censura (-${censorFt}) contro ${miracle.name}`);
+  const censorSpent = censorFt * censorCostPerPoint;
+  if (censor && censorFt > 0 && (censor.ft ?? 0) >= censorSpent) {
+    censor.ft -= censorSpent;
+    log(state, `${short(censor)} applica Censura (-${censorFt}, ${censorSpent} F.T.) contro ${miracle.name}`);
   } else {
     censorFt = 0;
   }
@@ -1027,6 +1039,15 @@ export function invokeMiracle(state, believer, miracleOrName, targetOrUid = null
   if (!roll.success) {
     log(state, `${short(believer)} fallisce l'invocazione di ${miracle.name} (${roll.final} < ${difficulty})`, roll);
     return { ok: true, success: false, roll };
+  }
+
+  // Virtù Venalità delle Tenebre: con 5+ su 1d6 recupera i F.T. spesi per l'invocazione
+  if (believer.virtueEffects?.shadowVenality && fervor > 0) {
+    const vDie = Math.floor(rngOf(state)() * 6) + 1;
+    if (vDie >= 5) {
+      believer.ft += fervor;
+      log(state, `  ↳ Venalità delle Tenebre (${vDie}): ${short(believer)} recupera ${fervor} F.T.`);
+    }
   }
 
   state.turnMiracleHits.add(hitKey);
