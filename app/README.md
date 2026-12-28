@@ -2,26 +2,57 @@
 
 Simulatore tattico per **Confrontation 5 (regolamento italiano C2015.2016)** con motore di regole puro in JavaScript ES Modules, vista **3D (Three.js)** con fallback **2D**, costruttore/generatore guidato di armate e IA multi-livello (inclusa un'IA locale ad apprendimento progressivo).
 
-## Avvio rapido
+> Il codice dell'app è nella cartella `app/`. I comandi sotto vanno eseguiti da lì.
+
+## Avvio rapido (browser)
 ```bash
+cd app
+npm install
 npm start
 ```
 Apri `http://127.0.0.1:8080` nel browser.
 
+## App desktop (Electron)
+```bash
+cd app
+npm install
+npm run app
+```
+
+## Installer desktop (Windows / Linux / macOS)
+Gli installer vengono generati con `electron-builder` (GitHub Actions: workflow **Build Electron App**).
+
+- **Windows**: installer NSIS `.exe` + versione portable `.exe`
+- **Linux**: `.AppImage` + pacchetto `.deb`
+- **macOS**: `.dmg` + `.zip`
+
+Build locale (dalla cartella `app/`, preferibilmente sul sistema operativo di destinazione):
+```bash
+npm run dist:win    # Windows
+npm run dist:linux  # Linux
+npm run dist:mac    # macOS
+```
+
+Gli artefatti vengono creati in `app/dist/`. Su GitHub, il workflow può essere avviato manualmente (Actions) oppure tramite push di un tag `v*` (che pubblica anche la Release con gli installer).
+
 ## Test
 ```bash
+cd app
 npm test
 ```
 
 ## Struttura del progetto
-- `src/engine/`: motore regole C5 (`dice.js`, `wound.js`, `rules.js`, `geometry.js`, `command.js`, `actions.js`, `combat.js`, `mystic.js`, `phases.js`, `terrain.js`, `scenarios.js`, `armyBuilder.js`, `armyGenerator.js`, `bot.js`, `learningAi.js`).
-- `src/data/`: database unità (`units.json`/`units.js`, 1024 profili su 19 fazioni), magie e miracoli (`mystic.json`/`mystic.js`, 598 magie e 243 miracoli) e preset (`presets.js`).
-- `src/render3d/`: renderer Three.js (`scene3d.js`, `textures.js`, `modelRegistry.js`, `stlParser.js`, `proceduralModels.js`).
-- `assets/models/`: `stl-catalog.json` (associazione unità ↔ modelli in `Modelli/`) e `manifest.json` per eventuali override `.glb`/`.gltf`.
-- `Modelli/`: libreria locale di modelli STL per stampa 3D (anche in archivi ZIP), servita al renderer da `server.mjs` senza estrazione su disco.
-- `server.mjs`: server HTTP locale che serve i file del gioco e i modelli STL in `Modelli/`, leggendo al volo le voci degli ZIP e campionando i mesh più pesanti.
-- `index.html`, `style.css`, `app.js`: menu iniziale, interfaccia dark-fantasy e controlli interattivi.
-- `test/`: suite di test (`node --test`).
+- `app/`: applicazione (web + Electron).
+- `app/src/engine/`: motore regole C5 (`dice.js`, `wound.js`, `rules.js`, `geometry.js`, `command.js`, `actions.js`, `combat.js`, `mystic.js`, `phases.js`, `terrain.js`, `scenarios.js`, `armyBuilder.js`, `armyGenerator.js`, `bot.js`, `learningAi.js`).
+- `app/src/data/`: database unità (`units.json`/`units.js`, 1024 profili su 19 fazioni), magie e miracoli (`mystic.json`/`mystic.js`, 598 magie e 243 miracoli) e preset (`presets.js`).
+- `app/src/render3d/`: renderer Three.js (`scene3d.js`, `textures.js`, `modelRegistry.js`, `stlParser.js`, `proceduralModels.js`).
+- `app/assets/models/`: `stl-catalog.json` (associazione unità ↔ modelli in `Modelli/`) e `manifest.json` per eventuali override `.glb`/`.gltf`.
+- `app/Modelli/`: libreria locale di modelli STL per stampa 3D (anche in archivi ZIP), servita al renderer da `server.mjs` senza estrazione su disco.
+- `app/server.mjs`: server HTTP locale che serve i file del gioco e i modelli STL in `Modelli/`, leggendo al volo le voci degli ZIP e campionando i mesh più pesanti.
+- `app/electron/`: entrypoint desktop Electron (`main.cjs`, `preload.cjs`).
+- `app/index.html`, `app/style.css`, `app/app.js`: menu iniziale, interfaccia dark-fantasy e controlli interattivi.
+- `app/test/`: suite di test (`node --test`).
+- `.github/workflows/build-electron.yml`: CI per buildare gli installer desktop (macOS/Windows/Linux).
 
 ## Torneo IA e Statistiche
 Dal menu iniziale sono disponibili due modalità laboratory per più IA evolutive:
