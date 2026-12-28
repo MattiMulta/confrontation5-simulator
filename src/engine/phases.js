@@ -2,9 +2,10 @@ import { aliveModels, log, setPhase, cardRemaining, cleanupCritical, modelByUid 
 import { d6 } from './dice.js';
 import { computeTacticalTest, rallyRouted, short } from './actions.js';
 import { resolveCombatPhase } from './combat.js';
-import { recoverMana, distributeFaith, clearMysticEffects, assignDefaultMystic } from './mystic.js';
+import { recoverMana, distributeFaith, clearMysticEffects, assignDefaultMystic, maintainMysticEffects } from './mystic.js';
 import { scoreObjectives, computeScenarioVP } from './scenarios.js';
-import { inContact, insideTable } from './geometry.js';
+import { inContact, insideTable, baseDistance } from './geometry.js';
+import { applyWounds } from './wound.js';
 
 export { recoverMana, distributeFaith };
 
@@ -196,21 +197,61 @@ export function endMystic(state) {
   cleanupCritical(state);
   setPhase(state, 'maintenance');
   const rng = state.rng || Math.random;
-  // Rigenerazione/X: fino a 2 tiri 1d6 >= X per recuperare 1 ferita alla volta
+  // Mantenimento incantesimi/zone/muri durevoli
+  maintainMysticEffects(state);
+
+  // Effimero/X, Rigenerazione/X, Cura/X, Meccanico/X
   for (const m of aliveModels(state)) {
-    const reg = m.abilities?.regeneration;
-    if (reg == null || m.wounds <= 0 || m.critical) continue;
-    const r1 = d6(rng);
-    let healed = 0;
-    if (r1 >= reg) {
-      m.wounds = Math.max(0, m.wounds - 1);
-      healed++;
-      if (m.wounds > 0 && d6(rng) >= reg) {
-        m.wounds = Math.max(0, m.wounds - 1);
-        healed++;
+    const eph = m.ephemeralTemp ?? m.abilities?.ephemeral;
+    if (eph != null && !m.critical) {
+      for (let k = 0; k < 2 && m.alive; k++) {
+        const de = d6(rng);
+        if (de >= eph) {
+          applyWounds(m, { wounds: 1, stordito: false }, state);
+          log(state, `${short(m)} (Effimero/${eph}) [${de}]: perde 1 ferita${m.alive ? '' : ' → UCCISO'}`);
+        } else break;
       }
     }
-    if (healed > 0) log(state, `${short(m)} (Rigenerazione/${reg}) recupera ${healed} ferite (${m.wounds}/${m.profile.wounds})`);
+    if (!m.alive || m.critical) continue;
+
+    const reg = m.abilities?.regeneration;
+    if (reg != null && m.wounds > 0) {
+      const r1 = d6(rng);
+      let healed = 0;
+      if (r1 >= reg) {
+        m.wounds = Math.max(0, m.wounds - 1);
+        healed++;
+        if (m.wounds > 0 && d6(rng) >= reg) {
+          m.wounds = Math.max(0, m.wounds - 1);
+          healed++;
+        }
+      }
+      if (healed > 0) log(state, `${short(m)} (Rigenerazione/${reg}) recupera ${healed} ferite (${m.wounds}/${m.profile.wounds})`);
+    }
+    const cure = m.abilities?.cure;
+    if (cure != null && m.wounds > 0 && !m.routed && d6(rng) >= cure) {
+      m.wounds = Math.max(0, m.wounds - 1);
+      log(state, `${short(m)} (Cura/${cure}) si cura 1 ferita (${m.wounds}/${m.profile.wounds})`);
+    }
+    if (m.artifactCurative > 0 && m.wounds >= 2) {
+      m.artifactCurative--;
+      m.wounds = Math.max(0, m.wounds - 1);
+      log(state, `${short(m)} usa Pozione Curativa e recupera 1 ferita`);
+    }
+    const mech = m.abilities?.mechanic;
+    if (mech != null && !m.routed) {
+      const allyMech = aliveModels(state, m.side).find(a => a.uid !== m.uid && a.abilities?.construct && a.wounds > 0 && baseDistance(m, a) <= 1.5);
+      if (allyMech) {
+        const d = d6(rng);
+        if (d === 1) {
+          applyWounds(allyMech, { wounds: 1, stordito: false }, state);
+          log(state, `${short(m)} (Meccanico/${mech}) [1]: danneggia ${short(allyMech)}`);
+        } else if (d >= mech) {
+          allyMech.wounds = Math.max(0, allyMech.wounds - 1);
+          log(state, `${short(m)} (Meccanico/${mech}) [${d}]: ripara ${short(allyMech)}`);
+        }
+      }
+    }
   }
   processReinforcements(state);
   const objGain = scoreObjectives(state);

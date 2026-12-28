@@ -14,6 +14,7 @@ import {
   performExclusive, performMarch, performShoot, performDisengage, isFree, chargeTargets,
   engageTargets, effectiveCor, effectiveDis, changeAltitude, activateResolute,
   spendConcentration, rollMutagen, spendMutagen, spendAuthority,
+  placeTrap, placeBarricade, useArtifactPotion,
 } from './src/engine/actions.js';
 import { baseDistance, lineOfSight, moveByDrag } from './src/engine/geometry.js';
 import {
@@ -22,9 +23,11 @@ import {
 } from './src/engine/combat.js';
 import {
   castSpell, invokeMiracle, findSpell, findMiracle, parseRangeCm, parseGemCost,
-  parseFervor, resolveDifficulty, faithAuraRadius, mageRank,
+  parseFervor, resolveDifficulty, faithAuraRadius, mageRank, formatManaElements,
 } from './src/engine/mystic.js';
-import { validateArmy, spellBudget } from './src/engine/armyBuilder.js';
+import { validateArmy, spellBudget, parseOfficinaProfiles, importExternalArmyJson } from './src/engine/armyBuilder.js';
+import { artifactsForUnit } from './src/engine/artifacts.js';
+import { affiliationsForFaction } from './src/engine/affiliations.js';
 import { GENERATOR_QUESTIONS, generateArmyFromAnswers } from './src/engine/armyGenerator.js';
 import { botStep, botCombatOptions, DIFFICULTY_LABELS } from './src/engine/bot.js';
 import {
@@ -32,6 +35,8 @@ import {
   learnFromMatch, trainBrain, WEIGHT_LABELS,
 } from './src/engine/learningAi.js';
 import { initArenaUi } from './src/ui/arenaUi.js';
+import { initDuelUi } from './src/ui/duelUi.js';
+import { createReplayController } from './src/ui/replay.js';
 
 const BRAIN_KEY = 'c5_learning_brain_v1';
 function loadBrain() {
@@ -49,8 +54,26 @@ const SCALE = 8; // px per cm
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
 const board3dEl = document.getElementById('board3d');
-const UNITS_BY_ID = new Map(UNITS.map(u => [u.id, u]));
-const FACTIONS = [...new Set(UNITS.map(u => u.faction))].sort();
+const OFFICINA_KEY = 'c5_officina_profiles_v1';
+function loadOfficinaProfiles() {
+  try {
+    const raw = localStorage.getItem(OFFICINA_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch { return []; }
+}
+function saveOfficinaProfiles(list) {
+  try { localStorage.setItem(OFFICINA_KEY, JSON.stringify(list)); } catch { /* quota */ }
+}
+
+let customOfficinaUnits = loadOfficinaProfiles();
+let RUNTIME_UNITS = [...UNITS, ...customOfficinaUnits];
+let UNITS_BY_ID = new Map(RUNTIME_UNITS.map(u => [u.id, u]));
+let FACTIONS = [...new Set(RUNTIME_UNITS.map(u => u.faction))].sort();
+function rebuildCatalog() {
+  RUNTIME_UNITS = [...UNITS, ...customOfficinaUnits];
+  UNITS_BY_ID = new Map(RUNTIME_UNITS.map(u => [u.id, u]));
+  FACTIONS = [...new Set(RUNTIME_UNITS.map(u => u.faction))].sort();
+}
 
 let state = null;
 let scene3d = null;
@@ -65,6 +88,7 @@ const ui = {
   dragUid: null,
   auto: false,
   autoTimer: null,
+  restoringReplay: false,
   botMemory: { acted: new Set() },
   customArmies: null,
   // Combattimento interattivo
@@ -82,6 +106,21 @@ function worldToCanvas(x, y) { return [(x + T.width / 2) * SCALE, y * SCALE]; }
 function canvasToWorld(px, py) { return [px / SCALE - T.width / 2, py / SCALE]; }
 const clone = o => JSON.parse(JSON.stringify(o));
 
+const replay = createReplayController({
+  el,
+  onRestore: restored => {
+    stopAuto();
+    stopAiTurn();
+    state = restored;
+    ui.selectedUid = null;
+    ui.combatSession = null;
+    ui.pendingMystic = null;
+    ui.restoringReplay = true;
+    draw(); renderUI();
+    ui.restoringReplay = false;
+  },
+});
+
 function newGame(presetId = null, seed = null) {
   const preset = PRESETS.find(p => p.id === presetId) || PRESETS[0];
   const armies = ui.customArmies ? clone(ui.customArmies) : clone(preset.armies);
@@ -93,7 +132,7 @@ function newGame(presetId = null, seed = null) {
   stopAiTurn();
   state = createGame({
     armies,
-    units: UNITS,
+    units: RUNTIME_UNITS,
     terrain,
     scenario,
     difficulty: diff,
@@ -111,6 +150,7 @@ function newGame(presetId = null, seed = null) {
   if (scene3d) scene3d.resetModels();
   log(state, `Nuova partita: ${ui.customArmies ? 'Armate personalizzate' : preset.name} (terreno: ${terrain})`);
   log(state, 'Trascina le basi per schierare, poi premi «Calcola Tattica».');
+  replay.reset(state);
   draw(); renderUI();
 }
 
@@ -174,17 +214,31 @@ function draw() {
     ctx.fillText(`${t.label}${t.height === 'high' ? ' [Blocco]' : ' [Cop.]'}`, cx, cy + 3);
   }
 
-  // Obiettivi di scenario
+  // Obiettivi di scenario, trappole e zone mistiche
   for (const obj of state.objectives || []) {
     const [ox, oy] = worldToCanvas(obj.x, obj.y);
-    ctx.strokeStyle = 'rgba(232,194,102,0.8)';
-    ctx.fillStyle = 'rgba(232,194,102,0.14)';
+    const deadObj = obj.exploded || obj.burned;
+    ctx.strokeStyle = deadObj ? 'rgba(229,111,96,0.65)' : 'rgba(232,194,102,0.8)';
+    ctx.fillStyle = deadObj ? 'rgba(229,111,96,0.12)' : 'rgba(232,194,102,0.14)';
     ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(ox, oy, obj.r * SCALE, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#e8c266';
+    ctx.fillStyle = deadObj ? '#e56f60' : '#e8c266';
     ctx.font = 'bold 9px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('★', ox, oy + 3);
+    ctx.fillText(deadObj ? '✕' : (obj.tokens ? `${obj.tokens[0]}–${obj.tokens[1]}` : '★'), ox, oy + 3);
+  }
+  for (const tr of state.traps || []) {
+    const [tx, ty] = worldToCanvas(tr.x, tr.y);
+    ctx.strokeStyle = '#ff9800';
+    ctx.beginPath(); ctx.arc(tx, ty, (tr.r || 2.5) * SCALE, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#ff9800'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('⚠', tx, ty + 3);
+  }
+  for (const z of state.mysticZones || []) {
+    const [zx, zy] = worldToCanvas(z.x, z.y);
+    ctx.fillStyle = 'rgba(180,90,220,0.22)';
+    ctx.strokeStyle = '#c580f0';
+    ctx.beginPath(); ctx.arc(zx, zy, (z.r || 5) * SCALE, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
 
   ctx.fillStyle = 'rgba(255,255,255,0.28)';
@@ -456,6 +510,28 @@ function renderUI() {
         addBtn(actCtl, `Conc +1 ${sk.toUpperCase()} (${sel.concentrationPool})`, () => { spendConcentration(state, sel, sk); renderUI(); });
       }
     }
+    if (sel.abilities?.artificer && !sel.trapPlacedThisTurn && isFree(sel, state)) {
+      addBtn(actCtl, '⚠ Piazza Trappola', () => {
+        const r = placeTrap(state, sel);
+        if (!r.ok) el('hint').textContent = r.reason;
+        draw(); renderUI();
+      }, 'secondary');
+    }
+    if (sel.abilities?.sapper && !sel.barricadePlacedThisTurn && isFree(sel, state)) {
+      addBtn(actCtl, '🧱 Piazza Barricata', () => {
+        const r = placeBarricade(state, sel);
+        if (!r.ok) el('hint').textContent = r.reason;
+        draw(); renderUI();
+      }, 'secondary');
+    }
+    if (sel.artifactPotions?.length) {
+      sel.artifactPotions.forEach((pot, pIdx) => {
+        addBtn(actCtl, `🧪 ${pot.name}`, () => {
+          useArtifactPotion(state, sel, pIdx);
+          renderUI();
+        }, 'secondary');
+      });
+    }
     if (sel.isMage && !sel.routed && sel.spells?.length) {
       for (const sName of sel.spells) toggle(`spell:${sName}`, `✦ ${sName}`, 'secondary');
     }
@@ -470,6 +546,7 @@ function renderUI() {
   renderSelected();
   renderArmies();
   renderLog();
+  if (!ui.restoringReplay) replay.record(state);
 }
 
 // ---------- Pannello reazioni Magia / Fede ----------
@@ -812,8 +889,10 @@ function renderSelected() {
   if (m.resoluteActive) flags.push(`<span class="tag ok">Risolutezza +${m.abilities.resolute}</span>`);
   if (m.mutagenPool > 0) flags.push(`<span class="tag ok">Mutageno ${m.mutagenPool}</span>`);
   if (m.concentrationPool > 0) flags.push(`<span class="tag ok">Conc ${m.concentrationPool}</span>`);
-  if (m.isMage) flags.push(`<span class="tag">Mana ${m.mana}/${m.maxMana}</span>`);
+  if (m.isMage) flags.push(`<span class="tag">Mana ${m.mana}/${m.maxMana}${formatManaElements(m)}</span>`);
   if (m.isBeliever) flags.push(`<span class="tag">F.T. ${m.ft ?? 0} (Fede ${m.fede ?? 0})</span>`);
+  if (m.affiliation) flags.push(`<span class="tag gold">${m.affiliation}</span>`);
+  if (m.artifacts?.length) flags.push(...m.artifacts.map(a => `<span class="tag gold">⚱ ${a}</span>`));
   if (m.activeEffects?.length) flags.push(...m.activeEffects.map(e => `<span class="tag ok">${e.name}</span>`));
   const cor = effectiveCor(state, m), dis = effectiveDis(state, m);
   const cpLabel = p.pau != null ? `PAU ${p.pau}` : `${cor.stat}${cor.bonus ? `+${cor.bonus}` : ''}`;
@@ -997,10 +1076,11 @@ function renderBuilder() {
     const col = document.createElement('div');
     col.className = 'builder-side';
     const val = validateArmy(army, UNITS_BY_ID, b.formatPA);
-    const matches = UNITS.filter(u =>
+    const matches = RUNTIME_UNITS.filter(u =>
       (f.faction === 'Tutte' || u.faction === f.faction)
       && (!f.q || u.name.toLowerCase().includes(f.q.toLowerCase()))
     ).slice(0, 60);
+    const affList = affiliationsForFaction(army.faction);
 
     col.innerHTML = `
       <div class="builder-controls">
@@ -1010,18 +1090,30 @@ function renderBuilder() {
           <option value="Tutte">Tutte</option>
           ${FACTIONS.map(fc => `<option value="${fc}" ${f.faction === fc ? 'selected' : ''}>${fc}</option>`).join('')}
         </select>
+        <select data-aff="${side}" title="Affiliazione">
+          <option value="">Nessuna affiliazione</option>
+          ${affList.map(af => `<option value="${af.name}" ${army.affiliation === af.name ? 'selected' : ''}>${af.name}</option>`).join('')}
+        </select>
         <input data-q="${side}" value="${f.q}" placeholder="Cerca unità..." style="width:120px" />
       </div>
       <div class="builder-catalog" data-cat="${side}"></div>
       <div class="roster-list" data-ros="${side}"></div>
       <div class="${val.ok ? 'val-ok' : 'val-err'}">
-        Totale: <b>${val.totalCost} / ${b.formatPA} PA</b> · Personaggi: ${val.charCost} PA (${val.charCount})
+        Totale: <b>${val.totalCost} / ${b.formatPA} PA</b> · Personaggi: ${val.charCost} PA (${val.charCount})${army.affiliation ? ` · <i>${army.affiliation}</i>` : ''}
         ${val.errors.map(e => `<div class="val-err">• ${e}</div>`).join('')}
         ${val.warnings.map(w => `<div class="val-warn">• ${w}</div>`).join('')}
       </div>
     `;
     col.querySelector('[data-aname]').oninput = ev => { army.name = ev.target.value; };
-    col.querySelector('[data-fac]').onchange = ev => { f.faction = ev.target.value; army.faction = ev.target.value === 'Tutte' ? army.faction : ev.target.value; renderBuilder(); };
+    col.querySelector('[data-fac]').onchange = ev => {
+      f.faction = ev.target.value;
+      if (ev.target.value !== 'Tutte') { army.faction = ev.target.value; army.affiliation = null; }
+      renderBuilder();
+    };
+    col.querySelector('[data-aff]').onchange = ev => {
+      army.affiliation = ev.target.value || null;
+      renderBuilder();
+    };
     col.querySelector('[data-q]').oninput = ev => { f.q = ev.target.value; renderBuilder(); };
 
     const cat = col.querySelector('[data-cat]');
@@ -1071,14 +1163,33 @@ function renderBuilder() {
         };
         r.appendChild(mSel);
       }
+      // Artefatti (per Personaggi o chi possiede Artefatto/X)
+      if (u.isCharacter || /Artefatto/i.test(u.abilities || '')) {
+        const aSel = document.createElement('select');
+        const avArt = artifactsForUnit(u, army.faction || u.faction);
+        const listArt = [...avArt.faction, ...avArt.common.slice(0, 35)];
+        aSel.innerHTML = '<option value="">+ Artefatto</option>' +
+          listArt.map(a => `<option value="${a.n}">${a.n} (${a.c} PA)</option>`).join('');
+        aSel.onchange = () => {
+          if (!aSel.value) return;
+          entry.artifacts = entry.artifacts || [];
+          if (!entry.artifacts.includes(aSel.value)) entry.artifacts.push(aSel.value);
+          renderBuilder();
+        };
+        r.appendChild(aSel);
+      }
       addBtn(r, '-', () => { if (entry.count > 1) entry.count--; else army.entries.splice(idx, 1); renderBuilder(); });
       addBtn(r, '+', () => { entry.count++; renderBuilder(); });
       addBtn(r, '×', () => { army.entries.splice(idx, 1); renderBuilder(); }, 'danger');
       ros.appendChild(r);
-      if (entry.spells?.length || entry.miracles?.length) {
+      if (entry.spells?.length || entry.miracles?.length || entry.artifacts?.length) {
         const sub = document.createElement('div');
         sub.style.cssText = 'font-size:11px;color:#b8c7e0;padding-left:8px;';
-        sub.textContent = [...(entry.spells || []).map(s => `✦${s}`), ...(entry.miracles || []).map(m => `✧${m}`)].join(' · ');
+        sub.textContent = [
+          ...(entry.spells || []).map(s => `✦${s}`),
+          ...(entry.miracles || []).map(m => `✧${m}`),
+          ...(entry.artifacts || []).map(a => `⚱${a}`),
+        ].join(' · ');
         ros.appendChild(sub);
       }
     });
@@ -1160,6 +1271,7 @@ el('loadGameBtn').onclick = () => {
   const s = el('seedInput').value.trim();
   state = deserializeState(raw, s ? Number(s) : null);
   ui.selectedUid = null; ui.combatSession = null; ui.pendingMystic = null;
+  replay.reset(state);
   draw(); renderUI();
   el('hint').textContent = 'Partita ripristinata.';
 };
@@ -1287,14 +1399,40 @@ el('builderImportBtn').onclick = () => {
   inp.onchange = () => {
     const f = inp.files?.[0]; if (!f) return;
     f.text().then(txt => {
-      const data = JSON.parse(txt);
-      if (data.armies && ui.builder) {
+      const raw = JSON.parse(txt);
+      const data = importExternalArmyJson(raw, RUNTIME_UNITS);
+      if (data?.armies && ui.builder) {
         ui.builder.formatPA = data.formatPA || 200;
-        ui.builder.armies = data.armies;
+        if (data.armies.length === 1) ui.builder.armies[0] = data.armies[0];
+        else ui.builder.armies = data.armies;
+        ui.builder.filters = ui.builder.armies.map(a => ({ faction: a.faction || FACTIONS[0], q: '' }));
         el('formatSelect').value = String(ui.builder.formatPA);
         renderBuilder();
       }
     });
+  };
+  inp.click();
+};
+el('builderOfficinaBtn').onclick = () => {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json'; inp.multiple = true;
+  inp.onchange = async () => {
+    let added = 0;
+    for (const f of [...inp.files]) {
+      try {
+        const parsed = parseOfficinaProfiles(JSON.parse(await f.text()));
+        for (const p of parsed) {
+          customOfficinaUnits = customOfficinaUnits.filter(x => x.id !== p.id);
+          customOfficinaUnits.push(p);
+          added++;
+        }
+      } catch { /* ignore */ }
+    }
+    if (added > 0) {
+      saveOfficinaProfiles(customOfficinaUnits);
+      rebuildCatalog();
+      renderBuilder();
+      el('hint').textContent = `Importati ${added} profili dall'Officina (segnati con ⚗).`;
+    }
   };
   inp.click();
 };
@@ -1369,16 +1507,22 @@ el('menuToggleBtn').onclick = () => {
 // ---------- Menu Iniziale ----------
 let startSelectedMode = 'vs-ai';
 
-function refreshStartScreen() {
+function refreshStartScreen(syncSelects = false) {
   el('startRatingBadge').textContent = `Rating ${learningBrain.rating}`;
   el('startPlayBtn').textContent = startSelectedMode === 'tournament' ? '🏆 Avvia torneo'
-    : startSelectedMode === 'statistics' ? '📊 Avvia simulazione' : '⚔ Scendi in Campo';
-  el('startContinueBtn').disabled = !localStorage.getItem('c5_saved_game');
-  el('startPresetSelect').value = el('presetSelect').value;
-  el('startTerrainSelect').value = el('terrainSelect').value;
-  el('startScenarioSelect').value = el('scenarioSelect').value;
-  el('startDifficultySelect').value = el('difficultySelect').value;
-  el('startViewSelect').value = ui.viewMode;
+    : startSelectedMode === 'statistics' ? '📊 Avvia simulazione'
+    : startSelectedMode === 'series' ? '🧪 Apri Prova in Serie'
+    : startSelectedMode === 'duel' ? '🤺 Apri Duello 1 vs 1'
+    : '⚔ Scendi in Campo';
+  try { el('startContinueBtn').disabled = !localStorage.getItem('c5_saved_game'); }
+  catch { el('startContinueBtn').disabled = true; }
+  if (syncSelects) {
+    el('startPresetSelect').value = el('presetSelect').value;
+    el('startTerrainSelect').value = el('terrainSelect').value;
+    el('startScenarioSelect').value = el('scenarioSelect').value;
+    el('startDifficultySelect').value = el('difficultySelect').value;
+    el('startViewSelect').value = ui.viewMode;
+  }
 }
 
 async function enterGame({ restoreSaved = false, keepCustom = false } = {}) {
@@ -1402,6 +1546,7 @@ async function enterGame({ restoreSaved = false, keepCustom = false } = {}) {
       const s = el('seedInput').value.trim();
       state = deserializeState(raw, s ? Number(s) : null);
       ui.selectedUid = null; ui.combatSession = null; ui.pendingMystic = null;
+      replay.reset(state);
     }
   } else {
     if (!keepCustom) ui.customArmies = null;
@@ -1426,7 +1571,7 @@ for (const btn of document.querySelectorAll('#startModes .mode-card')) {
     document.querySelectorAll('#startModes .mode-card').forEach(b => b.classList.remove('selected'));
     btn.classList.add('selected');
     startSelectedMode = btn.dataset.mode;
-    el('startDifficultySelect').disabled = ['local', 'vs-learning', 'tournament', 'statistics'].includes(startSelectedMode);
+    el('startDifficultySelect').disabled = ['local', 'vs-learning', 'tournament', 'statistics', 'duel', 'series'].includes(startSelectedMode);
     refreshStartScreen();
   };
 }
@@ -1440,13 +1585,22 @@ const arenaUi = initArenaUi({
   refreshStartScreen,
 });
 
+const duelUi = initDuelUi({
+  el,
+  getUnits: () => RUNTIME_UNITS,
+  stopAuto,
+  refreshStartScreen,
+});
+
 el('startBuilderBtn').onclick = () => {
   el('presetSelect').value = el('startPresetSelect').value;
   openBuilder();
 };
 el('startPlayBtn').onclick = () => {
-  if (startSelectedMode === 'tournament' || startSelectedMode === 'statistics') {
+  if (startSelectedMode === 'tournament' || startSelectedMode === 'statistics' || startSelectedMode === 'series') {
     arenaUi.open(startSelectedMode);
+  } else if (startSelectedMode === 'duel') {
+    duelUi.open();
   } else {
     enterGame();
   }
@@ -1454,9 +1608,10 @@ el('startPlayBtn').onclick = () => {
 el('startContinueBtn').onclick = () => enterGame({ restoreSaved: true });
 el('homeBtn').onclick = () => {
   stopAuto();
+  replay.stopPlay();
   el('gameShell').classList.add('hidden');
   el('startScreen').classList.remove('hidden');
-  refreshStartScreen();
+  refreshStartScreen(true);
 };
 
 el('viewToggleBtn').onclick = () => setViewMode(ui.viewMode === '3d' ? '2d' : '3d');
@@ -1469,5 +1624,6 @@ el('reload3dBtn').onclick = async () => {
   }
 };
 
+replay.bind();
 newGame();
-refreshStartScreen();
+refreshStartScreen(true);

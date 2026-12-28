@@ -49,12 +49,13 @@ export function statTest({
   modifier = 0,
   openOnFive = false,
   noFailOne = false,
+  noPositiveOpen = false,
   keepWorst = false,
   rng = Math.random,
   label = '',
 }) {
   const results = [];
-  for (let i = 0; i < dice; i++) results.push(openDie(rng, { openOnFive, noFailOne }));
+  for (let i = 0; i < dice; i++) results.push(openDie(rng, { positive: !noPositiveOpen, openOnFive, noFailOne }));
   const chosen = results.reduce(
     (a, b) => (keepWorst ? (b.total < a.total ? b : a) : (b.total > a.total ? b : a)),
     results[0],

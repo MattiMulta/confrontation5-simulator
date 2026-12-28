@@ -57,7 +57,14 @@ function evalWoundPair(d1, d2, { force, res, flagelloMod, hardBone, fanaticBonus
     wounds = Math.max(3, row.cells[LOCATION_INDEX.Testa] === 'S' ? 0 : row.cells[LOCATION_INDEX.Testa]);
     stordito = false;
   }
-  wounds = Math.max(0, (Number(wounds) || 0) - armorSacra);
+  wounds = Number(wounds) || 0;
+  if (wounds >= 3 && attacker?.equipFlags?.spadaAscia) wounds += 1;
+  if (exceptional && wounds > 0 && (attacker?.equipFlags?.sacredWeapon || attacker?.abilities?.sacredWeapon)) wounds += 1;
+  const effArmorSacra = armorSacra || (defender?.equipFlags?.sacredArmor || defender?.abilities?.sacredArmor ? 1 : 0);
+  wounds = Math.max(0, wounds - effArmorSacra);
+  if (defender?.abilities?.ethereal && wounds > 0 && !(attacker?.equipFlags?.sacredWeapon || attacker?.abilities?.sacredWeapon)) {
+    wounds = Math.max(0, wounds - 1);
+  }
   if (stordito && melee && attacker?.abilities?.ferocious) { stordito = false; wounds = Math.max(1, wounds); }
   if (wounds > 0 && defender.abilities?.vulnerable) wounds += 1;
   return {
@@ -127,8 +134,14 @@ export function toxicWoundRoll(attacker, defender, rng = Math.random) {
 }
 
 export function applyWounds(model, woundResult, state = null) {
-  model.wounds += woundResult.wounds;
-  if (woundResult.stordito) model.stordito = true;
+  let w = woundResult.wounds || 0;
+  if (w > 0 && model.equipFlags?.alerionArmor && state?.rng) {
+    const roll = d6(state.rng);
+    const ignore = roll >= 4 ? 2 : 1;
+    w = Math.max(0, w - ignore);
+  }
+  model.wounds += w;
+  if (woundResult.stordito && !model.abilities?.robust) model.stordito = true;
   if (model.wounds >= model.profile.wounds) {
     if (model.abilities?.fierce) {
       model.critical = true; // Accanito: resta fino a fine fase

@@ -281,6 +281,20 @@ export function short(m) {
   return `${m.profile.name}${m.index > 0 ? `#${m.index + 1}` : ''}`;
 }
 
+export function checkTrapsOnMove(state, model) {
+  if (!state?.traps?.length || !model?.alive || (model.altitude || 0) >= 1) return;
+  for (let i = state.traps.length - 1; i >= 0; i--) {
+    const tr = state.traps[i];
+    if (tr.ownerSide === model.side) continue;
+    if (Math.hypot(model.x - tr.x, model.y - tr.y) <= (tr.r || 2.5)) {
+      state.traps.splice(i, 1);
+      const wr = woundRoll({ attacker: { profile: { for: tr.force || 5 }, statMods: {} }, defender: model, rng: state.rng || Math.random });
+      applyWounds(model, wr, state);
+      log(state, `Trappola di ${tr.ownerName || 'Artificiere'} scatta su ${short(model)} (FOR ${tr.force || 5}): ${wr.wounds} ferite${model.alive ? '' : ' → UCCISO'}`, wr);
+    }
+  }
+}
+
 // ---- Movimenti e azioni ----
 export function moveModel(state, model, dest, maxDist, { avoidEnemyContact = true } = {}) {
   const enemies = aliveModels(state, 1 - model.side);
@@ -295,6 +309,7 @@ export function moveModel(state, model, dest, maxDist, { avoidEnemyContact = tru
       if (free) { model.x = free.x; model.y = free.y; }
       else { model.facing = prev.facing; model.w = prev.w; model.h = prev.h; }
     }
+    checkTrapsOnMove(state, model);
   }
   return res;
 }
@@ -375,11 +390,17 @@ export function performExclusive(state, model, action, opts = {}) {
         if (free) { model.x = free.x; model.y = free.y; }
       }
       if (action === 'caricare') model.chargedThisTurn = true;
+      checkTrapsOnMove(state, model);
     }
     let chargePenaltyApplied = false;
     if (!assailantBlocked && !targetFled && inContact(model, target, 0.4) && !target.abilities?.irremovable) {
       if (action === 'caricare' && model.abilities?.beastCharge) {
         model.beastChargeBonus = Math.min(2, (model.beastChargeBonus || 0) + 1);
+      }
+      if (action === 'caricare' && model.abilities?.impact && !model.abilities?.construct && target.alive) {
+        const impW = woundRoll({ attacker: model, defender: target, rng });
+        applyWounds(target, impW, state);
+        log(state, `Impatto: ${short(model)} travolge ${short(target)} (${impW.wounds} ferite${target.alive ? '' : ' → UCCISO'})`, impW);
       }
       const sameDecl = state.declaration
         ? state.declaration.cardIds.flatMap(id => cardModels(state, id))
@@ -569,4 +590,51 @@ export function computeTacticalTest(state) {
   state.tacticalWinner = winner;
   log(state, `Tiro di Tattica: ${results.map(r => `${state.armies[r.side].name} ${r.final}`).join(' vs ')} → vince ${state.armies[winner].name}`);
   return { winner, results };
+}
+
+export function placeTrap(state, model, pos = null) {
+  if (!model?.alive || !model.abilities?.artificer) return { ok: false, reason: 'Richiede abilità Artificiere' };
+  if (model.trapPlacedThisTurn) return { ok: false, reason: 'Trappola già piazzata in questo turno' };
+  const p = pos || { x: model.x, y: model.y + (model.side === 0 ? 4 : -4) };
+  if (Math.hypot(p.x - model.x, p.y - model.y) > 8) return { ok: false, reason: 'Troppo lontano (max 8 cm)' };
+  state.traps = state.traps || [];
+  state.traps.push({ x: p.x, y: p.y, r: 2.5, force: 5, ownerSide: model.side, ownerName: short(model) });
+  model.trapPlacedThisTurn = true;
+  log(state, `${short(model)} (Artificiere) piazza una trappola`);
+  return { ok: true };
+}
+
+export function placeBarricade(state, model, pos = null) {
+  if (!model?.alive || !model.abilities?.sapper) return { ok: false, reason: 'Richiede abilità Geniere' };
+  if (model.barricadePlacedThisTurn) return { ok: false, reason: 'Barricata già piazzata in questo turno' };
+  const p = pos || { x: model.x, y: model.y + (model.side === 0 ? 3.5 : -3.5) };
+  if (Math.hypot(p.x - model.x, p.y - model.y) > 6) return { ok: false, reason: 'Troppo lontano (max 6 cm)' };
+  state.terrain = state.terrain || [];
+  state.terrain.push({
+    id: `bar_${Date.now()}_${state.terrain.length}`,
+    label: 'Barricata (Geniere)',
+    kind: 'wall',
+    shape: 'rect',
+    x: p.x,
+    y: p.y,
+    w: 6,
+    h: 1.5,
+    height: 'low',
+    blocksMove: false,
+  });
+  model.barricadePlacedThisTurn = true;
+  log(state, `${short(model)} (Geniere) costruisce una barricata`);
+  return { ok: true };
+}
+
+export function useArtifactPotion(state, model, index = 0) {
+  if (!model?.alive || !model.artifactPotions?.length) return { ok: false, reason: 'Nessuna pozione disponibile' };
+  const pot = model.artifactPotions.splice(index, 1)[0];
+  if (!pot) return { ok: false, reason: 'Pozione non valida' };
+  model.statMods = model.statMods || {};
+  model.statMods[pot.stat] = (model.statMods[pot.stat] || 0) + pot.bonus;
+  model.activeEffects = model.activeEffects || [];
+  model.activeEffects.push({ name: pot.name, source: model.uid, statMods: { [pot.stat]: pot.bonus } });
+  log(state, `${short(model)} beve ${pot.name}: +${pot.bonus} ${pot.stat.toUpperCase()} per il turno`);
+  return { ok: true, pot };
 }

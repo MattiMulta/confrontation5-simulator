@@ -337,7 +337,7 @@ canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
   color: var(--accent); border-bottom: 1px solid rgba(181, 141, 71, 0.3); padding-bottom: 5px;
 }
 .start-modes {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
 }
 .mode-card {
   text-align: left; padding: 12px; border-radius: 7px;
@@ -477,6 +477,19 @@ canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; font-size: 11.5px; color: #cfc6b4; }
 .legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .legend-item i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
+
+.replay-bar {
+  width: 100%; display: flex; flex-direction: column; gap: 6px;
+  background: #141720; border: 1px solid #3c362c; border-radius: 6px; padding: 8px 10px;
+}
+.replay-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.replay-counter { margin-left: auto; font-size: 11.5px; color: var(--muted); }
+.replay-bar input[type=range] { width: 100%; accent-color: var(--accent); padding: 0; border: none; background: transparent; }
+.duel-bar {
+  display: flex; height: 30px; border-radius: 5px; overflow: hidden; border: 1px solid #3c362c;
+  font-size: 12px; font-weight: 700; color: #0e1015;
+}
+.duel-bar div { display: flex; align-items: center; justify-content: center; white-space: nowrap; overflow: hidden; min-width: 0; }
 
 .hidden { display: none !important; }
 

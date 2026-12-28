@@ -343,8 +343,8 @@ export class Scene3D {
     }
   }
 
-  _syncObjectives(objectives = []) {
-    const key = JSON.stringify(objectives);
+  _syncObjectives(objectives = [], traps = [], mysticZones = []) {
+    const key = JSON.stringify({ objectives, traps, mysticZones });
     if (key === this.objKey) return;
     this.objKey = key;
     this.objGroup.clear();
@@ -371,6 +371,21 @@ export class Scene3D {
       crystal.castShadow = true;
       this.objGroup.add(ring, dais, crystal);
       this.animatedProps.push({ mesh: crystal, baseY: 1.65, phase: obj.x * 0.3 });
+    }
+    const trapMat = new THREE.MeshBasicMaterial({ color: 0xff9800, side: THREE.DoubleSide, transparent: true, opacity: 0.6 });
+    for (const tr of traps) {
+      const r = tr.r || 2.5;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.25, r, 24), trapMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(tr.x, 0.06, tr.y - 60);
+      this.objGroup.add(ring);
+    }
+    const zoneMat = new THREE.MeshBasicMaterial({ color: 0xc580f0, side: THREE.DoubleSide, transparent: true, opacity: 0.22 });
+    for (const mz of mysticZones) {
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(mz.r || 5, 32), zoneMat);
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(mz.x, 0.07, mz.y - 60);
+      this.objGroup.add(disc);
     }
   }
 
@@ -472,7 +487,7 @@ export class Scene3D {
 
     this._syncBiome(state.terrainId || 'rovine');
     this._syncTerrain(state.terrain || []);
-    this._syncObjectives(state.objectives || []);
+    this._syncObjectives(state.objectives || [], state.traps || [], state.mysticZones || []);
 
     const aliveUids = new Set();
     for (const m of state.models) {

@@ -1,11 +1,14 @@
 // Interfaccia per Torneo IA e Statistiche multi-IA
 import {
   ARENA_COLORS, PERSONALITIES, createContenders, buildArmyPool,
-  runStatistics, runTournament, aggregateStats,
+  runStatistics, runTournament, runSeriesTrial, aggregateStats,
 } from '../engine/arena.js';
 import { createBrain } from '../engine/learningAi.js';
 import { TERRAIN_PRESETS } from '../engine/terrain.js';
 import { SCENARIOS } from '../engine/scenarios.js';
+import { PRESETS } from '../data/presets.js';
+import { importExternalArmyJson } from '../engine/armyBuilder.js';
+import { UNITS } from '../data/units.js';
 
 const SAVED_KEY = 'c5_arena_brains_v1';
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -37,6 +40,10 @@ export function initArenaUi({
     terrain: 'rotazione',
     scenario: 'rotazione',
     seed: '',
+    seriesPresetA: PRESETS[0].id,
+    seriesMatchesPerCell: '6',
+    seriesScenarios: ['annientamento', 'obiettivi', 'nexus'],
+    seriesOpponents: PRESETS.map((p, i) => ({ id: p.id + '_b', name: p.armies[1].name, army: p.armies[1], on: i < 2 })),
   };
 
   function loadSaved() {
@@ -56,15 +63,19 @@ export function initArenaUi({
   }
 
   function open(nextMode) {
-    mode = nextMode === 'statistics' ? 'statistics' : 'tournament';
-    activeTab = mode === 'tournament' ? 'tabellone' : 'classifica';
+    mode = nextMode === 'statistics' ? 'statistics' : nextMode === 'series' ? 'series' : 'tournament';
+    activeTab = mode === 'tournament' ? 'tabellone' : mode === 'series' ? 'matrice' : 'classifica';
     result = null;
     el('startScreen').classList.add('hidden');
     el('gameShell').classList.add('hidden');
+    if (el('duelScreen')) el('duelScreen').classList.add('hidden');
     el('arenaScreen').classList.remove('hidden');
-    el('arenaTitle').textContent = mode === 'tournament' ? '🏆 Torneo IA' : '📊 Statistiche IA';
+    el('arenaTitle').textContent = mode === 'tournament' ? '🏆 Torneo IA'
+      : mode === 'series' ? '🧪 Prova in Serie' : '📊 Statistiche IA';
     el('arenaSubtitle').textContent = mode === 'tournament'
       ? 'Più cervelli evolutivi si affrontano per il titolo, imparando a ogni partita.'
+      : mode === 'series'
+      ? 'Metti alla prova un’armata contro più avversari e scenari ufficiali, ottenendo matrice e statistiche per profilo.'
       : 'Round-robin tra IA che apprendono con armate diverse: vittorie, rating, scontri diretti e andamento.';
     el('arenaProgress').classList.add('hidden');
     renderConfig();
@@ -118,6 +129,65 @@ export function initArenaUi({
     const contenderOpts = [['4', '4 IA'], ['6', '6 IA'], ['8', '8 IA'], ['10', '10 IA'], ['12', '12 IA'], ['16', '16 IA']];
     const terrainOpts = [['rotazione', 'Rotazione casuale'], ...TERRAIN_PRESETS.map(t => [t.id, t.name])];
     const scenarioOpts = [['rotazione', 'Rotazione casuale'], ...SCENARIOS.map(s => [s.id, s.name])];
+
+    if (mode === 'series') {
+      const presetOpts = PRESETS.map(p => [p.id, `${p.name} (${p.armies[0].name})`]);
+      box.innerHTML = `
+        <div class="arena-config-grid">
+          <label class="field"><span>Lista da testare (Lato A)</span>${sel('seriesPresetA', presetOpts, cfg.seriesPresetA)}</label>
+          <label class="field"><span>Partite per cella</span>
+            <input data-cfg="seriesMatchesPerCell" type="number" min="1" max="100" value="${esc(cfg.seriesMatchesPerCell)}" />
+          </label>
+          <label class="field"><span>Terreno</span>${sel('terrain', terrainOpts, cfg.terrain)}</label>
+          <label class="field"><span>Seme (opzionale)</span>
+            <input data-cfg="seed" type="number" placeholder="casuale" value="${esc(cfg.seed)}" />
+          </label>
+        </div>
+        <div class="arena-presets-row">
+          <span class="arena-legend-title">Scenari:</span>
+          ${SCENARIOS.map(s => `<label class="check" style="margin-right:8px;"><input type="checkbox" data-ser-scen="${s.id}" ${cfg.seriesScenarios.includes(s.id) ? 'checked' : ''} /> ${esc(s.name)}</label>`).join('')}
+        </div>
+        <div class="arena-presets-row">
+          <span class="arena-legend-title">Avversari:</span>
+          ${cfg.seriesOpponents.map((o, i) => `<label class="check" style="margin-right:8px;"><input type="checkbox" data-ser-opp="${i}" ${o.on ? 'checked' : ''} /> ${esc(o.name)}</label>`).join('')}
+          <button type="button" id="serImportBtn" class="secondary">⬆ Aggiungi JSON (Costruttore v275)</button>
+        </div>
+        <div class="arena-config-actions">
+          <button id="arRunBtn" class="primary arena-run">🧪 Avvia Prova in Serie</button>
+        </div>
+      `;
+      for (const inp of box.querySelectorAll('[data-cfg]')) {
+        inp.onchange = () => { cfg[inp.dataset.cfg] = inp.value; };
+      }
+      for (const cb of box.querySelectorAll('[data-ser-scen]')) {
+        cb.onchange = () => {
+          const id = cb.dataset.serScen;
+          if (cb.checked && !cfg.seriesScenarios.includes(id)) cfg.seriesScenarios.push(id);
+          else if (!cb.checked) cfg.seriesScenarios = cfg.seriesScenarios.filter(x => x !== id);
+        };
+      }
+      for (const cb of box.querySelectorAll('[data-ser-opp]')) {
+        cb.onchange = () => { cfg.seriesOpponents[Number(cb.dataset.serOpp)].on = cb.checked; };
+      }
+      el('serImportBtn').onclick = () => {
+        const inp = document.createElement('input');
+        inp.type = 'file'; inp.accept = '.json'; inp.multiple = true;
+        inp.onchange = async () => {
+          for (const f of [...inp.files]) {
+            try {
+              const parsed = importExternalArmyJson(JSON.parse(await f.text()), UNITS);
+              for (const a of parsed?.armies || []) {
+                cfg.seriesOpponents.push({ id: `imp_${Date.now()}_${cfg.seriesOpponents.length}`, name: a.name, army: a, on: true });
+              }
+            } catch { /* ignore */ }
+          }
+          renderConfig();
+        };
+        inp.click();
+      };
+      el('arRunBtn').onclick = () => startRun();
+      return;
+    }
 
     box.innerHTML = `
       <div class="arena-config-grid">
@@ -268,7 +338,26 @@ export function initArenaUi({
     };
 
     try {
-      if (mode === 'tournament') {
+      if (mode === 'series') {
+        const preset = PRESETS.find(p => p.id === cfg.seriesPresetA) || PRESETS[0];
+        const opponents = cfg.seriesOpponents.filter(o => o.on).map(o => ({ ...o.army, id: o.id }));
+        const scenarios = cfg.seriesScenarios.length ? cfg.seriesScenarios : ['annientamento'];
+        if (!opponents.length) throw new Error('Seleziona almeno un avversario');
+        activeTab = 'matrice';
+        result = await runSeriesTrial({
+          armyA: preset.armies[0],
+          opponents,
+          scenarios,
+          matchesPerCell: Math.max(1, Math.min(100, Number(cfg.seriesMatchesPerCell) || 6)),
+          terrain: cfg.terrain,
+          seed,
+          signal: controller.signal,
+          onProgress: ({ done, total, elapsedMs, record }) => {
+            records.push(record);
+            setProgress(done, total, `Prova ${done}/${total} · ${record.armies[0]} vs ${record.armies[1]} (${record.scenario})`, elapsedMs);
+          },
+        });
+      } else if (mode === 'tournament') {
         result = await runTournament({
           ...shared,
           format: cfg.tournamentFormat,
@@ -283,8 +372,10 @@ export function initArenaUi({
           onProgress,
         });
       }
-      persistBrains(contenders);
-      syncLocalBrain(contenders);
+      if (mode !== 'series') {
+        persistBrains(contenders);
+        syncLocalBrain(contenders);
+      }
     } catch (err) {
       console.error('Errore simulazione arena:', err);
       el('arenaLive').innerHTML = `<div class="val-err">Errore: ${esc(err.message)}</div>`;
@@ -524,11 +615,43 @@ export function initArenaUi({
     a.click();
   }
 
+  function profilesView(stats) {
+    const list = stats.profiles || [];
+    if (!list.length) return '<p class="arena-note">Nessun dato profilo registrato.</p>';
+    return `<div class="table-scroll"><table class="arena-table">
+      <thead><tr><th>Profilo</th><th>Fazione</th><th>PA</th><th>Presenze</th><th>Sopravvivenza %</th><th>Vittorie lista %</th></tr></thead>
+      <tbody>${list.slice(0, 80).map(p => `<tr>
+        <td><b>${esc(p.name)}</b></td><td>${esc(p.faction)}</td><td>${p.cost}</td>
+        <td>${p.games}</td><td>${pct(p.survivalRate)}</td><td><b>${pct(p.listWinRate)}</b></td>
+      </tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+
+  function seriesMatrixView(res) {
+    const scLabels = Object.fromEntries(SCENARIOS.map(s => [s.id, s.name.replace(/\s*\(.*\)$/, '')]));
+    return `
+      <h3>Matrice Prova in Serie: ${esc(res.armyA)}</h3>
+      <div class="table-scroll"><table class="arena-table">
+        <thead><tr><th>Avversario</th>${res.scenarios.map(s => `<th>${esc(scLabels[s] || s)}</th>`).join('')}<th>Media</th></tr></thead>
+        <tbody>${res.matrix.map(r => {
+          const vals = res.scenarios.map(s => r.byScenario[s]?.winRateA ?? 0);
+          const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+          return `<tr><td><b>${esc(r.opponent)}</b> <small>(${esc(r.faction)})</small></td>${res.scenarios.map(s => {
+            const c = r.byScenario[s];
+            return `<td>${c ? `<b>${pct(c.winRateA)}</b> <small>(${c.winsA}/${c.played})</small>` : '—'}</td>`;
+          }).join('')}<td><b>${pct(avg)}</b></td></tr>`;
+        }).join('')}</tbody>
+      </table></div>
+    `;
+  }
+
   function renderResults() {
     const box = el('arenaResults');
     if (!result) {
       box.innerHTML = mode === 'tournament'
         ? `<div class="arena-empty">🏆 Configura i partecipanti e premi <b>«Avvia torneo»</b>. Le IA apprendono a ogni partita e i loro cervelli vengono salvati nel browser per i tornei successivi.</div>`
+        : mode === 'series'
+        ? `<div class="arena-empty">🧪 Scegli la lista da testare, gli scenari e gli avversari, quindi premi <b>«Avvia Prova in Serie»</b>.</div>`
         : `<div class="arena-empty">📊 Configura le IA e premi <b>«Avvia simulazione»</b>. Ogni coppia giocherà più partite con armate diverse; al termine vedrai vittorie, rating, scontri diretti, fazioni e andamento dell’apprendimento.</div>`;
       return;
     }
@@ -536,14 +659,20 @@ export function initArenaUi({
     const stats = result.stats || result;
     const tabs = mode === 'tournament'
       ? [['tabellone', '🏆 Tabellone'], ['classifica', '📋 Classifica']]
+      : mode === 'series'
+      ? [['matrice', '🧪 Matrice Serie'], ['profili', '🧬 Profili'], ['partite', '📜 Partite']]
       : [['classifica', '📋 Classifica']];
-    tabs.push(['ia-armate', '🎯 IA & Armate'], ['scontri', '⚔ Scontri diretti'], ['armate', '🛡 Armate & Fazioni'], ['andamento', '📈 Andamento'], ['partite', '📜 Partite']);
+    if (mode !== 'series') {
+      tabs.push(['ia-armate', '🎯 IA & Armate'], ['profili', '🧬 Profili'], ['scontri', '⚔ Scontri diretti'], ['armate', '🛡 Armate & Fazioni'], ['andamento', '📈 Andamento'], ['partite', '📜 Partite']);
+    }
     if (!tabs.some(t => t[0] === activeTab)) activeTab = tabs[0][0];
 
     const content = {
       tabellone: () => bracketView(result),
+      matrice: () => seriesMatrixView(result),
       classifica: () => standingsTable(stats.contenders, false, { points: mode === 'tournament' }),
       'ia-armate': () => aiArmiesView(stats),
+      profili: () => profilesView(stats),
       scontri: () => h2hView(stats),
       armate: () => armyStatsView(stats),
       andamento: () => trendView(stats),

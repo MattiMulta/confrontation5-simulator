@@ -142,6 +142,7 @@ export function rollModifier(model, key) {
   if (model.stordito && !model.abilities?.robust && WOUND_PENALTY_STATS.includes(key)) mod -= 1;
   if (model.chargePenalty && CHARGE_PENALTY_STATS.includes(key)) mod -= 1;
   if (model.diving && (key === 'ini' || key === 'att')) mod += 2;
+  if (key === 'dif' && model.abilities?.reflexes) mod += 1;
   return mod;
 }
 

@@ -59,6 +59,16 @@
           <div class="mode-name">Statistiche IA</div>
           <div class="mode-desc">Molte partite tra IA che apprendono con armate diverse: vittorie, rating, scontri diretti e fazioni.</div>
         </button>
+        <button class="mode-card" data-mode="duel">
+          <div class="mode-ico">🤺</div>
+          <div class="mode-name">Duello 1 vs 1</div>
+          <div class="mode-desc">Metti di fronte due singoli combattenti (con artefatti) e addestra il Laboratorio Q-learning su migliaia di duelli.</div>
+        </button>
+        <button class="mode-card" data-mode="series">
+          <div class="mode-ico">🧪</div>
+          <div class="mode-name">Prova in Serie</div>
+          <div class="mode-desc">Testa un'armata contro più liste e scenari ufficiali, con matrice e statistiche per singolo profilo.</div>
+        </button>
       </div>
 
       <div class="start-section-title">Configura Battaglia</div>
@@ -98,6 +108,43 @@
         <button id="startPlayBtn" class="primary start-cta">⚔ Scendi in Campo</button>
         <button id="startContinueBtn" class="secondary">📂 Continua Partita Salvata</button>
       </div>
+    </div>
+  </section>
+
+  <!-- Duello 1v1 & Laboratorio -->
+  <section id="duelScreen" class="arena-screen hidden">
+    <div class="arena-card">
+      <header class="arena-head">
+        <div>
+          <div class="arena-eyebrow">Confrontation 5 · Duello Rapido &amp; Laboratorio</div>
+          <h2>🤺 Duello 1 vs 1</h2>
+          <p class="arena-sub">Scegli due combattenti, distanza iniziale e artefatti: osserva il duello passo-passo o misura migliaia di scontri.</p>
+        </div>
+        <div class="quick-bar">
+          <button id="duelHomeBtn" class="pill">🏠 Menu</button>
+        </div>
+      </header>
+
+      <div id="duelConfig" class="arena-config"></div>
+
+      <div class="arena-two-col">
+        <div class="arena-subtable">
+          <h3>Tavolo Duello</h3>
+          <canvas id="duelCanvas" width="680" height="250" style="width:100%;height:auto;border-radius:6px;border:1px solid #3c362c;"></canvas>
+          <div class="btn-row" style="margin-top:8px;">
+            <button id="duelNewBtn" class="primary">↻ Nuovo duello</button>
+            <button id="duelStepBtn" class="secondary">Passo ▶</button>
+            <button id="duelAutoBtn">▶ Riproduci</button>
+            <button id="duelLabBtn" class="secondary" style="margin-left:auto;">🧪 Allena l'IA e misura</button>
+          </div>
+        </div>
+        <div class="arena-subtable">
+          <h3>Cronaca Duello</h3>
+          <div id="duelLog" class="log" style="max-height:260px;"></div>
+        </div>
+      </div>
+
+      <div id="duelLabResult"></div>
     </div>
   </section>
 
@@ -235,6 +282,23 @@
         <div id="board3d" class="board3d"></div>
       </div>
       <div class="hint" id="hint">Trascina le basi per schierare, quindi premi «Calcola Tattica».</div>
+      <div id="replayBar" class="replay-bar">
+        <div class="replay-btns">
+          <button id="replayTurnPrevBtn" title="Inizio turno precedente">⏮ Turno</button>
+          <button id="replayPrevBtn" title="Passo indietro">◀ Passo</button>
+          <button id="replayPlayBtn" class="secondary">▶ Replay</button>
+          <button id="replayNextBtn" title="Passo successivo">Passo ▶</button>
+          <button id="replayTurnNextBtn" title="Turno successivo">Turno ⏭</button>
+          <select id="replaySpeedSelect" title="Velocità replay" style="width:auto;">
+            <option value="900">Lenta</option>
+            <option value="420" selected>Normale</option>
+            <option value="180">Veloce</option>
+            <option value="60">Molto veloce</option>
+          </select>
+          <span id="replayCounter" class="replay-counter">Passo 1/1</span>
+        </div>
+        <input id="replaySlider" type="range" min="0" max="0" value="0" />
+      </div>
     </section>
 
     <aside class="panel-col">
@@ -287,7 +351,8 @@
           <button id="builderSaveBtn">💾 Salva liste</button>
           <button id="builderLoadBtn">📂 Carica salvate</button>
           <button id="builderExportBtn">⬇ JSON</button>
-          <button id="builderImportBtn">⬆ Importa</button>
+          <button id="builderImportBtn" title="Supporta JSON C5 nativo e Costruttore v275">⬆ Importa Lista</button>
+          <button id="builderOfficinaBtn" title="Importa profili sperimentali dall'Officina (⚗ In prova)">⚗ Officina</button>
           <button id="builderApplyBtn" class="primary">Applica e inizia partita</button>
           <button id="builderCloseBtn">Chiudi</button>
         </div>

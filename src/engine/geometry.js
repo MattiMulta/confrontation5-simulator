@@ -250,6 +250,17 @@ export function segmentClear(model, dest, obstacles = [], terrain = []) {
   return true;
 }
 
+export function terrainMoveMultiplier(model, x, y, terrain = []) {
+  if ((model.altitude || 0) >= 1 || model.ignoreDifficultTerrain) return 1;
+  for (const t of terrain) {
+    if (!t.difficult) continue;
+    if (x >= t.x - t.w / 2 && x <= t.x + t.w / 2 && y >= t.y - t.h / 2 && y <= t.y + t.h / 2) {
+      return 2;
+    }
+  }
+  return 1;
+}
+
 // Movimento con aggiramento degli ostacoli a passi discreti
 export function moveToward(model, dest, maxDist, obstacles = [], {
   avoidEnemyContact = false,
@@ -284,11 +295,13 @@ export function moveToward(model, dest, maxDist, obstacles = [], {
       const nx = x + Math.cos(baseAng + off) * len;
       const ny = y + Math.sin(baseAng + off) * len;
       if (!positionFree(nx, ny, model, effObstacles, 0.05, effTerrain)) continue;
+      const mult = terrainMoveMultiplier(model, nx, ny, effTerrain);
+      if (traveled + len * mult > maxDist + 1e-6) continue;
       const oldX = x, oldY = y;
       x = nx; y = ny;
       if (avoidEnemyContact && blocked()) { x = oldX; y = oldY; continue; }
       moved = true;
-      traveled += len;
+      traveled += len * mult;
       break;
     }
     if (!moved) break;

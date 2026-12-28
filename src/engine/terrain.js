@@ -32,10 +32,21 @@ export const TERRAIN_PRESETS = [
     name: 'Bosco sacro',
     items: [
       { id: 'b1', label: 'Monolite', kind: 'pillar', shape: 'rect', x: 0, y: 60, w: 5, h: 5, height: 'high', blocksMove: true },
-      { id: 'b2', label: 'Boschetto ovest', kind: 'forest', shape: 'rect', x: -15, y: 55, w: 10, h: 10, height: 'low', blocksMove: false },
-      { id: 'b3', label: 'Boschetto est', kind: 'forest', shape: 'rect', x: 15, y: 65, w: 10, h: 10, height: 'low', blocksMove: false },
+      { id: 'b2', label: 'Boschetto ovest', kind: 'forest', shape: 'rect', x: -15, y: 55, w: 10, h: 10, height: 'low', blocksMove: false, difficult: true },
+      { id: 'b3', label: 'Boschetto est', kind: 'forest', shape: 'rect', x: 15, y: 65, w: 10, h: 10, height: 'low', blocksMove: false, difficult: true },
       { id: 'b4', label: 'Siepe centrale', kind: 'wall', shape: 'rect', x: -4, y: 42, w: 9, h: 2.5, height: 'low', blocksMove: false },
       { id: 'b5', label: 'Siepe nord', kind: 'wall', shape: 'rect', x: 4, y: 78, w: 9, h: 2.5, height: 'low', blocksMove: false },
+    ],
+  },
+  {
+    id: 'palude',
+    name: 'Acquitrini & Rovi (Terreno Difficile)',
+    items: [
+      { id: 'sw1', label: 'Acquitrino centrale', kind: 'forest', shape: 'rect', x: 0, y: 60, w: 16, h: 12, height: 'low', blocksMove: false, difficult: true },
+      { id: 'sw2', label: 'Rovi ovest', kind: 'rubble', shape: 'rect', x: -18, y: 50, w: 9, h: 8, height: 'low', blocksMove: false, difficult: true },
+      { id: 'sw3', label: 'Rovi est', kind: 'rubble', shape: 'rect', x: 18, y: 70, w: 9, h: 8, height: 'low', blocksMove: false, difficult: true },
+      { id: 'sw4', label: 'Megalite nord', kind: 'pillar', shape: 'rect', x: -10, y: 76, w: 4, h: 4, height: 'high', blocksMove: true },
+      { id: 'sw5', label: 'Megalite sud', kind: 'pillar', shape: 'rect', x: 10, y: 44, w: 4, h: 4, height: 'high', blocksMove: true },
     ],
   },
 ];

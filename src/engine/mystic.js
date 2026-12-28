@@ -1,18 +1,40 @@
-// Sistema Mistico C5: Magia (mana, lancio, contrasto/assorbimento) e Fede (F.T., invocazione, censura)
+// Sistema Mistico C5: Magia (gemme elementali, lancio, contrasto/assorbimento), Fede e catalogo completo effetti
 import { MYSTIC } from '../data/mystic.js';
+import { MYSTIC_MANUAL } from '../data/mysticEffects.js';
 import { MANA_RECOVERY, FAITH_RANK, effectiveStat, rollModifier } from './rules.js';
-import { statTest } from './dice.js';
+import { statTest, d6 } from './dice.js';
 import { woundRoll, applyWounds } from './wound.js';
 import { baseDistance, inContact, lineOfSight } from './geometry.js';
-import { aliveModels, log, modelByUid } from './state.js';
+import { aliveModels, log, modelByUid, createModel, parseAbilities } from './state.js';
 import { isFree, short } from './actions.js';
 
 const rngOf = s => s.rng || Math.random;
+
+const norm = s => String(s || '')
+  .toLowerCase()
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/[’']/g, "'")
+  .replace(/\s+/g, ' ')
+  .trim();
+
+export const GEM_ELEMENTS = ['luce', 'tenebre', 'aria', 'fuoco', 'terra', 'acqua'];
+export const GEM_OPPOSITES = Object.freeze({
+  aria: 'terra',
+  terra: 'aria',
+  acqua: 'fuoco',
+  fuoco: 'acqua',
+  luce: 'tenebre',
+  tenebre: 'luce',
+});
 
 const SPELL_MAP = new Map();
 const MIRACLE_MAP = new Map();
 for (const s of MYSTIC.spells) if (!SPELL_MAP.has(s.name.toLowerCase())) SPELL_MAP.set(s.name.toLowerCase(), s);
 for (const m of MYSTIC.miracles) if (!MIRACLE_MAP.has(m.name.toLowerCase())) MIRACLE_MAP.set(m.name.toLowerCase(), m);
+
+const MANUAL_MAP = new Map();
+for (const [k, v] of Object.entries(MYSTIC_MANUAL)) MANUAL_MAP.set(norm(k), v);
 
 export function findSpell(name) {
   if (!name) return null;
@@ -26,6 +48,10 @@ export function findMiracle(name) {
   if (typeof name === 'object') return name;
   const k = name.toLowerCase().trim();
   return MIRACLE_MAP.get(k) || MYSTIC.miracles.find(m => m.name.toLowerCase().includes(k)) || null;
+}
+
+export function findManualDef(name) {
+  return MANUAL_MAP.get(norm(name)) || null;
 }
 
 export function mageRank(model) {
@@ -63,7 +89,156 @@ export function isPureBeliever(model) {
   return model.isBeliever && !model.abilities?.monkWarrior;
 }
 
-// Recupero mana (regolamento pp. 50-51)
+function gemElementOf(str) {
+  const s = norm(str);
+  if (/tenebr/.test(s)) return 'tenebre';
+  if (/luce/.test(s)) return 'luce';
+  if (/fuoco/.test(s)) return 'fuoco';
+  if (/acqua/.test(s)) return 'acqua';
+  if (/aria/.test(s)) return 'aria';
+  if (/terra/.test(s)) return 'terra';
+  return null;
+}
+
+export function parseGemSpec(gemStr = '') {
+  const s = norm(gemStr);
+  const out = { fixed: {}, x: null, alt: null, neutral: false, free: true };
+  if (!s || /special|scelt/.test(s)) return out;
+  for (const part of s.split(/,|;| e (?=\d|x\b)/)) {
+    if (/ o /.test(part)) {
+      const els = part.split(/ o /).map(gemElementOf).filter(Boolean);
+      if (els.length > 1) { out.alt = els; out.free = false; continue; }
+    }
+    const el = gemElementOf(part);
+    const n = /(\d+)/.exec(part);
+    const hasX = /(^|[^a-z])x([^a-z]|$)/.test(part);
+    if (!el) { if (/neutr/.test(part)) out.neutral = true; continue; }
+    out.free = false;
+    if (hasX) out.x = el;
+    if (n) out.fixed[el] = (out.fixed[el] || 0) + Number(n[1]);
+    else if (!hasX) out.fixed[el] = (out.fixed[el] || 0) + 1;
+  }
+  return out;
+}
+
+export function formatManaElements(model) {
+  if (!model?.manaEl) return '';
+  const parts = [];
+  for (const k of [...GEM_ELEMENTS, 'neutra']) {
+    if ((model.manaEl[k] || 0) > 0) parts.push(`${model.manaEl[k]} ${k}`);
+  }
+  return parts.length ? ` [${parts.join(', ')}]` : '';
+}
+
+export function planGemPayment(caster, spell, totalCost) {
+  if (!caster.manaEl) return caster.mana >= totalCost ? {} : null;
+  const spec = parseGemSpec(spell?.Gemme || '');
+  const dom = caster.dominatedElements?.length ? caster.dominatedElements : ['neutra'];
+  const isUntyped = dom.length === 1 && dom[0] === 'neutra';
+  const avail = { ...caster.manaEl };
+  const spent = {};
+  let remaining = totalCost;
+
+  const take = (el, n) => {
+    const k = Math.min(n, avail[el] || 0);
+    if (k <= 0) return 0;
+    avail[el] -= k;
+    spent[el] = (spent[el] || 0) + k;
+    remaining -= k;
+    return k;
+  };
+
+  if (!isUntyped) {
+    for (const el of Object.keys(spec.fixed)) {
+      const req = spec.fixed[el];
+      if ((avail[el] || 0) < req) return null;
+      take(el, req);
+    }
+    if (spec.alt) {
+      const best = spec.alt.slice().sort((a, b) => (avail[b] || 0) - (avail[a] || 0))[0];
+      if (!best || (avail[best] || 0) < 1) return null;
+      take(best, 1);
+    }
+    if (spec.x && remaining > 0) {
+      const k = take(spec.x, remaining);
+      if (k === 0 && Object.keys(spec.fixed).length === 0) return null;
+    }
+  }
+
+  // Rimanente (maestria o neutre): preleva dagli elementi più abbondanti
+  if (remaining > 0) {
+    const order = Object.keys(avail).sort((a, b) => (avail[b] || 0) - (avail[a] || 0));
+    for (const el of order) {
+      if (remaining <= 0) break;
+      take(el, remaining);
+    }
+  }
+  return remaining <= 0 ? spent : null;
+}
+
+export function planAbsorptionPayment(counterMage, spell, spentByCaster) {
+  if (!counterMage?.manaEl) return counterMage.mana >= 1 ? {} : null;
+  const total = Object.values(spentByCaster || {}).reduce((s, v) => s + v, 0);
+  if (counterMage.mana < total) return null;
+
+  const isInstinctive = /istintiv/i.test(spell?.section || '');
+  const cmInst = counterMage.dominatedElements?.length === 1 && counterMage.dominatedElements[0] === 'neutra';
+  if (isInstinctive && !cmInst && !counterMage.canCounterInstinctive) return null;
+
+  const avail = { ...counterMage.manaEl };
+  const out = {};
+  const take = (el, n) => {
+    const k = Math.min(n, avail[el] || 0);
+    if (k <= 0) return 0;
+    avail[el] -= k;
+    out[el] = (out[el] || 0) + k;
+    return k;
+  };
+
+  if (cmInst || counterMage.canAbsorbAny) {
+    let rem = total;
+    for (const el of Object.keys(avail).sort((a, b) => (avail[b] || 0) - (avail[a] || 0))) {
+      if (rem <= 0) break;
+      rem -= take(el, rem);
+    }
+    return rem <= 0 ? out : null;
+  }
+
+  for (const [el, count] of Object.entries(spentByCaster || {})) {
+    let rem = count;
+    if (el === 'neutra') {
+      for (const k of Object.keys(avail).sort((a, b) => (avail[b] || 0) - (avail[a] || 0))) {
+        if (rem <= 0) break;
+        rem -= take(k, rem);
+      }
+    } else {
+      const opp = GEM_OPPOSITES[el];
+      if (opp) rem -= take(opp, rem);
+      if (rem > 0 && el !== 'tenebre') rem -= take('tenebre', rem);
+      if (rem > 0 && el === 'tenebre') {
+        for (const k of GEM_ELEMENTS) {
+          if (rem <= 0) break;
+          if (k !== 'tenebre') rem -= take(k, rem);
+        }
+      }
+    }
+    if (rem > 0) return null;
+  }
+  return out;
+}
+
+function applyGemDelta(model, spent, sign = -1) {
+  if (!model.manaEl) {
+    const tot = Object.values(spent || {}).reduce((s, v) => s + v, 0);
+    model.mana = Math.max(0, model.mana + sign * tot);
+    return;
+  }
+  for (const [el, n] of Object.entries(spent || {})) {
+    model.manaEl[el] = Math.max(0, (model.manaEl[el] || 0) + sign * n);
+  }
+}
+
+// Recupero mana (regolamento pp. 50-51 + distribuzione elementale)
 export function recoverMana(state) {
   const rng = rngOf(state);
   for (const m of aliveModels(state).filter(x => x.isMage)) {
@@ -83,8 +258,32 @@ export function recoverMana(state) {
     for (const row of MANA_RECOVERY) if (roll.final >= row[0]) gain = row[col];
     if (!exempt && inMelee) gain = Math.max(0, gain - 1);
     const before = m.mana;
-    m.mana = Math.min(m.maxMana, m.mana + gain);
-    log(state, `${short(m)} (${rank}) recupera ${m.mana - before} gemme (POT=${roll.final} → ${m.mana}/${m.maxMana})`, roll);
+    const actualGain = Math.min(m.maxMana - before, gain);
+
+    if (actualGain > 0 && m.manaEl && m.dominatedElements?.length && m.dominatedElements[0] !== 'neutra') {
+      // Distribuisci secondo i bisogni dei sortilegi del mago
+      const weights = {};
+      for (const el of m.dominatedElements) weights[el] = 1;
+      for (const spName of m.spells || []) {
+        const sp = findSpell(spName);
+        if (!sp) continue;
+        const spec = parseGemSpec(sp.Gemme || '');
+        for (const [el, c] of Object.entries(spec.fixed)) {
+          if (weights[el] != null) weights[el] += c * 2;
+        }
+        if (spec.x && weights[spec.x] != null) weights[spec.x] += 2;
+      }
+      const domSorted = m.dominatedElements.slice().sort((a, b) => (weights[b] || 0) - (weights[a] || 0));
+      for (let i = 0; i < actualGain; i++) {
+        // Scegli l'elemento con rapporto attuale/peso più basso
+        const pick = domSorted.slice().sort((a, b) => ((m.manaEl[a] || 0) / (weights[a] || 1)) - ((m.manaEl[b] || 0) / (weights[b] || 1)))[0];
+        m.manaEl[pick] = (m.manaEl[pick] || 0) + 1;
+      }
+    } else {
+      m.mana = Math.min(m.maxMana, m.mana + gain);
+    }
+
+    log(state, `${short(m)} (${rank}) recupera ${m.mana - before} gemme (POT=${roll.final} → ${m.mana}/${m.maxMana}${formatManaElements(m)})`, roll);
   }
 }
 
@@ -109,7 +308,7 @@ export function distributeFaith(state) {
     const followers = aliveModels(state).filter(o => eligibleFollower(o) && baseDistance(m, o) <= radius);
     let fixed = spec.fixed;
     if (isPureBeliever(m) && inMelee) fixed = Math.max(0, fixed - 1);
-    const followerPts = Math.ceil(followers.length / spec.group); // "ogni gruppo anche incompleto"
+    const followerPts = Math.ceil(followers.length / spec.group);
     m.ft = fixed + followerPts;
     log(state, `${short(m)} (${rank}, aura ${radius} cm) genera ${m.ft} F.T. (${followers.length} seguaci)`);
   }
@@ -121,7 +320,7 @@ export function parseGemCost(card, override = null) {
   const nums = [...g.matchAll(/\b(\d+)\b/g)].map(m => Number(m[1]));
   if (nums.length) return nums.reduce((a, b) => a + b, 0);
   if (/speciale/i.test(g)) return 2;
-  return 1; // X o variabile: minimo 1 per nota p.1
+  return 1;
 }
 
 export function parseFervor(card, override = null) {
@@ -140,7 +339,7 @@ export function parseRangeCm(card) {
   if (/aura di fede/.test(r)) return 'aura';
   const m = r.match(/(\d+(?:[.,]\d+)?)\s*cm/);
   if (m) return parseFloat(m[1].replace(',', '.'));
-  return 15; // fallback ragionevole per 'speciale'
+  return 15;
 }
 
 export function parseFrequency(card) {
@@ -171,7 +370,7 @@ export function resolveDifficulty(card, caster, target, freeChoice = null) {
 
 const COUNTER_RANGE = { Iniziato: 20, Adepto: 30, Maestro: 40, Virtuoso: 50 };
 
-function findCounterMage(state, caster, spell, target, totalSpent) {
+function findCounterMage(state, caster, spell, target) {
   const rangeCm = parseRangeCm(spell);
   const all = aliveModels(state);
   const candidates = aliveModels(state, 1 - caster.side).filter(m => {
@@ -212,22 +411,307 @@ function addActiveEffect(target, effect) {
 export function clearMysticEffects(state) {
   for (const m of state.models) {
     m.noPursuit = false;
+    m.ephemeralTemp = null;
+    m.canCounterInstinctive = false;
+    m.canAbsorbAny = false;
+    m.ignoreDifficultTerrain = false;
     m.activeEffects = [];
-    m.statMods = {};
-    m.rollMods = {};
+    m.statMods = { ...(m.baseStatMods || {}) };
+    m.rollMods = { ...(m.baseRollMods || {}) };
   }
   state.turnSpellHits = new Set();
   state.turnMiracleHits = new Set();
 }
 
-// Applica effetti (curati + pattern comuni sulle descrizioni)
+export function maintainMysticEffects(state) {
+  const rng = rngOf(state);
+  // Zone mistiche (Nube incandescente, ecc.)
+  if (state.mysticZones?.length) {
+    for (let i = state.mysticZones.length - 1; i >= 0; i--) {
+      const z = state.mysticZones[i];
+      if (z.kind === 'nube') {
+        for (const m of aliveModels(state)) {
+          if (Math.hypot(m.x - z.x, m.y - z.y) <= (z.r || 5)) {
+            applyWounds(m, { wounds: 1, stordito: false }, state);
+            log(state, `Nube Incandescente: ${short(m)} subisce 1 ferita${m.alive ? '' : ' → UCCISO'}`);
+          }
+        }
+        const caster = modelByUid(state, z.casterUid);
+        if (caster?.alive && !caster.routed && caster.mana >= 2) {
+          caster.mana -= 1;
+          log(state, `${short(caster)} mantiene ${z.name} (1 gemma)`);
+        } else {
+          state.mysticZones.splice(i, 1);
+        }
+      } else if (z.turnsLeft != null) {
+        z.turnsLeft--;
+        if (z.turnsLeft <= 0) state.mysticZones.splice(i, 1);
+      }
+    }
+  }
+  // Muri magici temporanei
+  if (state.terrain?.length) {
+    for (let i = state.terrain.length - 1; i >= 0; i--) {
+      const t = state.terrain[i];
+      if (!t.magicWall) continue;
+      const caster = modelByUid(state, t.casterUid);
+      if (caster?.alive && !caster.routed && caster.mana >= 2) {
+        caster.mana -= 1;
+        log(state, `${short(caster)} mantiene ${t.label} (1 gemma)`);
+      } else {
+        state.terrain.splice(i, 1);
+        log(state, `${t.label} svanisce`);
+      }
+    }
+  }
+  // Riapplica effetti persistenti
+  for (const m of aliveModels(state)) {
+    if (!m.durableEffects?.length) continue;
+    for (const d of m.durableEffects) {
+      addActiveEffect(m, { name: d.name, source: d.source, statMods: d.statMods, rollMods: d.rollMods });
+    }
+  }
+  void rng;
+}
+
+function resolveFormulaNumber(expr, caster, target) {
+  if (typeof expr === 'number') return expr;
+  const s = String(expr || '');
+  if (s === 'POT') return effectiveStat(caster, 'pot');
+  if (s === 'POT3') return Math.min(3, effectiveStat(caster, 'pot'));
+  if (s === 'FT') return Math.min(10, caster.ft ?? 0);
+  if (s === 'ASP') return Math.max(1, ...(caster.aspects || [1]));
+  if (s === 'RESB') return effectiveStat(target, 'res');
+  if (s === 'PUN') return Math.max(1, (caster.profile.cor ?? caster.profile.pau ?? 5) + (caster.aspects?.[2] || 0) - (target.profile.cor ?? target.profile.pau ?? 5));
+  if (/^\d+$/.test(s)) return Number(s);
+  return 2;
+}
+
+function applyManualDef(state, caster, card, target, def) {
+  const rng = rngOf(state);
+  const t = target || caster;
+  const eff = def.eff || {};
+
+  // Risolvi varianti (prendi la prima valida)
+  if (def.varianti?.length && !eff._resolvedVariant) {
+    return applyManualDef(state, caster, card, target, { ...def, eff: { ...eff, ...def.varianti[0], _resolvedVariant: true } });
+  }
+
+  let targets = [t];
+  if (def.tutti && def.portata) {
+    const r = def.portata === 'aura' ? faithAuraRadius(caster) : Number(def.portata) || 10;
+    const sameSide = def.bers === 'amico' ? caster.side : 1 - caster.side;
+    targets = aliveModels(state, sameSide).filter(m => baseDistance(caster, m) <= r);
+    if (!targets.length) targets = [t];
+  }
+
+  // Dissoluzione
+  if (eff.diss) {
+    for (const y of targets) {
+      const removed = (y.activeEffects || []).length;
+      y.activeEffects = [];
+      y.statMods = { ...(y.baseStatMods || {}) };
+      y.rollMods = { ...(y.baseRollMods || {}) };
+      y.durableEffects = [];
+      if (removed) log(state, `  ↳ ${card.name}: dissolti ${removed} effetti su ${short(y)}`);
+    }
+    return { kind: 'dispel' };
+  }
+
+  // Muro magico
+  if (eff.muro) {
+    const wallKind = eff.muro; // 'terra' | 'fuoco' | 'forza'
+    const midX = (caster.x + t.x) / 2;
+    const midY = (caster.y + t.y) / 2;
+    state.terrain = state.terrain || [];
+    state.terrain.push({
+      id: `mwall_${Date.now()}_${state.terrain.length}`,
+      label: wallKind === 'fuoco' ? 'Muro di Fuoco' : wallKind === 'forza' ? 'Muro Invincibile' : 'Muro di Terra',
+      kind: 'wall',
+      shape: 'rect',
+      x: midX,
+      y: midY,
+      w: 10,
+      h: 1.5,
+      height: wallKind === 'fuoco' ? 'low' : 'high',
+      blocksMove: wallKind !== 'fuoco',
+      magicWall: wallKind,
+      casterUid: caster.uid,
+    });
+    log(state, `  ↳ ${card.name}: eretto ${wallKind} tra ${short(caster)} e ${short(t)}`);
+    return { kind: 'wall', wallKind };
+  }
+
+  // Terreno difficile magico
+  if (eff.terr) {
+    state.terrain = state.terrain || [];
+    state.terrain.push({
+      id: `mterr_${Date.now()}_${state.terrain.length}`,
+      label: eff.terr.nome || card.name,
+      kind: 'forest',
+      shape: 'rect',
+      x: t.x,
+      y: t.y,
+      w: (eff.terr.r || 5) * 2,
+      h: (eff.terr.r || 5) * 2,
+      height: 'low',
+      blocksMove: false,
+      difficult: true,
+    });
+    log(state, `  ↳ ${card.name}: crea terreno difficile intorno a ${short(t)}`);
+    return { kind: 'terrain' };
+  }
+
+  // Zone magiche (Nube, Bomba, Mina)
+  if (eff.zonaMag) {
+    state.mysticZones = state.mysticZones || [];
+    state.mysticZones.push({ kind: eff.zonaMag, name: card.name, x: t.x, y: t.y, r: 5, casterUid: caster.uid, turnsLeft: 2 });
+    log(state, `  ↳ ${card.name}: zona magica creata presso ${short(t)}`);
+    return { kind: 'zone' };
+  }
+
+  // Ferite / Tiro per ferire
+  if (eff.forza != null) {
+    const str = resolveFormulaNumber(eff.forza, caster, t);
+    let totalW = 0;
+    for (const y of targets) {
+      const wr = woundRoll({ attacker: { profile: { for: str }, statMods: {} }, defender: y, rng });
+      applyWounds(y, wr, state);
+      totalW += wr.wounds;
+      log(state, `  ↳ ${card.name} colpisce ${short(y)} (FOR ${str}): ${wr.wounds} ferite${wr.stordito ? ' + Stordito' : ''}${y.alive ? '' : ' → UCCISO'}`, wr);
+    }
+    return { kind: 'wound', totalW };
+  }
+
+  if (eff.autoFer || eff.feriteDirette) {
+    const n = Number(eff.autoFer || eff.feriteDirette) || 1;
+    for (const y of targets) {
+      applyWounds(y, { wounds: n, stordito: false }, state);
+      log(state, `  ↳ ${card.name}: ${short(y)} subisce ${n} ferite${y.alive ? '' : ' → UCCISO'}`);
+    }
+    return { kind: 'wound', totalW: n * targets.length };
+  }
+
+  if (eff.stordisce) {
+    const rad = typeof eff.stordisce === 'number' ? eff.stordisce : 5;
+    for (const e of aliveModels(state, 1 - caster.side)) {
+      if (baseDistance(caster, e) <= rad) e.stordito = true;
+    }
+    log(state, `  ↳ ${card.name}: nemici entro ${rad} cm storditi`);
+    return { kind: 'stordito' };
+  }
+
+  // Guarigione
+  if (eff.cura || eff.cura1 || eff.curaSe) {
+    const targetList = eff.curaSe ? [caster] : targets;
+    const amt = Number(eff.cura || eff.curaSe || 1);
+    for (const y of targetList) {
+      const before = y.wounds;
+      y.wounds = Math.max(0, y.wounds - amt);
+      log(state, `  ↳ ${card.name}: ${short(y)} recupera ${before - y.wounds} ferita/e (${y.wounds}/${y.profile.wounds})`);
+    }
+    return { kind: 'heal' };
+  }
+
+  // Bonus / Malus alle statistiche
+  const statMods = {};
+  if (eff.bonus) {
+    for (const [k, v] of Object.entries(eff.bonus)) {
+      if (k === 'mov') statMods.mov = resolveFormulaNumber(v, caster, t);
+      else statMods[k] = resolveFormulaNumber(v, caster, t);
+    }
+  }
+  if (eff.malus) {
+    for (const [k, v] of Object.entries(eff.malus)) {
+      statMods[k] = -(Number(v) || 1);
+    }
+  }
+  if (eff.meta) {
+    const k = eff.meta;
+    statMods[k] = -Math.floor(effectiveStat(t, k) / 2);
+  }
+  if (eff.azzera) {
+    statMods[eff.azzera] = -effectiveStat(t, eff.azzera);
+  }
+  if (eff.rabbia) {
+    const gain = Math.min(5, effectiveStat(t, 'dif'));
+    statMods.for = (statMods.for || 0) + gain;
+    statMods.dif = -effectiveStat(t, 'dif');
+  }
+
+  if (Object.keys(statMods).length) {
+    for (const y of targets) {
+      const rec = { name: card.name, source: caster.uid, statMods };
+      addActiveEffect(y, rec);
+      if (def.partita) {
+        y.durableEffects = y.durableEffects || [];
+        y.durableEffects.push(rec);
+      }
+      log(state, `  ↳ ${card.name}: ${short(y)} ${Object.entries(statMods).map(([k, v]) => `${v >= 0 ? '+' : ''}${v} ${k.toUpperCase()}`).join(', ')}`);
+    }
+  }
+
+  // Abilità concesse
+  if (eff.ab) {
+    for (const y of targets) {
+      const abList = [];
+      for (const [ak, av] of Object.entries(eff.ab)) {
+        if (av === true) abList.push(ak);
+        else if (typeof av === 'number') abList.push(`${ak}/${av}`);
+      }
+      const parsed = parseAbilities(abList.join('; '));
+      Object.assign(y.abilities, parsed);
+      addActiveEffect(y, { name: card.name, source: caster.uid });
+      log(state, `  ↳ ${card.name}: ${short(y)} ottiene ${abList.join(', ')}`);
+    }
+  }
+
+  if (eff.armaSacra) {
+    for (const y of targets) {
+      y.equipFlags = y.equipFlags || {};
+      y.equipFlags.sacredWeapon = true;
+      addActiveEffect(y, { name: card.name, source: caster.uid });
+    }
+    log(state, `  ↳ ${card.name}: armi da corpo a corpo Sacre`);
+  }
+  if (eff.immPaura) {
+    for (const y of targets) { y.abilities.immuneFear = true; addActiveEffect(y, { name: card.name, source: caster.uid }); }
+  }
+  if (eff.ft) {
+    caster.ft = (caster.ft || 0) + Number(eff.ft);
+    log(state, `  ↳ ${card.name}: +${eff.ft} F.T. (${caster.ft})`);
+  }
+  if (eff.autoritaPiu) {
+    state.authority[caster.side] = (state.authority[caster.side] || 0) + Number(eff.autoritaPiu);
+    log(state, `  ↳ ${card.name}: +${eff.autoritaPiu} Autorità`);
+  }
+  if (eff.evoca) {
+    // Evoca un combattente alleato base vicino all'evocatore
+    const allyBase = aliveModels(state, caster.side)[0];
+    if (allyBase) {
+      const uid = `${caster.side}-summon-${Date.now()}-${Math.floor(rng() * 999)}`;
+      const summoned = createModel({ ...allyBase.profile, id: `${allyBase.profile.id}_evoc`, name: `${eff.evoca} (Evocato)`, isCharacter: false }, caster.side, caster.cardId, 99, {
+        x: Math.max(-27, Math.min(27, caster.x + 3)),
+        y: Math.max(3, Math.min(117, caster.y + (caster.side === 0 ? 3 : -3))),
+      });
+      summoned.uid = uid;
+      state.models.push(summoned);
+      log(state, `  ↳ ${card.name}: evocato ${summoned.profile.name}`);
+    }
+  }
+  if (eff.descr && !Object.keys(statMods).length && !eff.ab && !eff.armaSacra && !eff.immPaura && !eff.ft && !eff.autoritaPiu && !eff.evoca) {
+    log(state, `  ↳ ${card.name} (${eff.descr}) attivo su ${short(t)}`);
+  }
+  return { kind: 'manual' };
+}
+
+// Applica effetti (curati ad hoc + MANUALI 502 voci + pattern testuali comuni)
 export function applyMysticEffect(state, caster, card, target, { isMiracle = false } = {}) {
   const name = card.name;
   const desc = card.description || '';
   const t = target || caster;
   const rng = rngOf(state);
 
-  // Effetti specifici ad alto impatto
   if (/^Freccia di Mana$/i.test(name)) {
     const str = effectiveStat(caster, 'pot');
     const wr = woundRoll({ attacker: { profile: { for: str }, statMods: {} }, defender: t, rng });
@@ -287,6 +771,17 @@ export function applyMysticEffect(state, caster, card, target, { isMiracle = fal
     }
     return { kind: 'buff', transfer };
   }
+  if (/^Boia dei Sogni$/i.test(name)) {
+    caster.canCounterInstinctive = true;
+    caster.canAbsorbAny = true;
+    addActiveEffect(caster, { name, source: caster.uid });
+    log(state, `  ↳ ${name}: ${short(caster)} può assorbire con qualunque gemma`);
+    return { kind: 'buff' };
+  }
+
+  // Tabella curata da Simulatore.rar (502 voci)
+  const manual = findManualDef(name);
+  if (manual) return applyManualDef(state, caster, card, target, manual);
 
   // Fallback data-driven su pattern testuali comuni
   let m;
@@ -304,7 +799,7 @@ export function applyMysticEffect(state, caster, card, target, { isMiracle = fal
     return { kind: 'heal', healed };
   }
   if (/subisce\s+(?:1|una)\s+ferit/i.test(desc)) {
-    applyWounds(t, { wounds: 1, stordito: false });
+    applyWounds(t, { wounds: 1, stordito: false }, state);
     log(state, `  ↳ ${name}: ${short(t)} subisce 1 ferita (${t.wounds}/${t.profile.wounds})`);
     return { kind: 'wound', wounds: 1 };
   }
@@ -357,13 +852,16 @@ export function castSpell(state, caster, spellOrName, targetOrUid = null, opts =
     }
   }
 
-  // Step 2: difficoltà; Step 3-4: gemme + maestria
+  // Step 2: difficoltà; Step 3-4: gemme (con controllo elemento) + maestria
   const difficulty = resolveDifficulty(spell, caster, target, opts.freeDifficulty);
   const baseGems = parseGemCost(spell, opts.gemCost);
   const mastery = Math.max(0, opts.mastery ?? 0);
   const totalGems = baseGems + mastery;
   if (caster.mana < totalGems) return { ok: false, reason: `Mana insufficiente (${caster.mana}/${totalGems})` };
-  caster.mana -= totalGems;
+  const payment = planGemPayment(caster, spell, totalGems);
+  if (!payment) return { ok: false, reason: `Gemme dell'elemento richiesto non disponibili (${spell.Gemme || 'Neutra'})` };
+
+  applyGemDelta(caster, payment, -1);
   caster.castThisTurn = caster.castThisTurn || [];
   caster.castThisTurn.push(spell.name);
 
@@ -374,25 +872,31 @@ export function castSpell(state, caster, spellOrName, targetOrUid = null, opts =
     return { ok: true, success: false, outOfRange: true };
   }
 
-  // Step 6-7: eventuale contromagia avversaria
+  // Step 6-7: eventuale contromagia avversaria (con regola Assorbimento elementale)
   const counterMode = opts.counterMode ?? 'auto';
   let counterMage = null;
   let chosenCounter = 'none';
+  let absorbPayment = null;
   if (counterMode !== 'none') {
-    counterMage = opts.counterMage || findCounterMage(state, caster, spell, target, totalGems);
+    counterMage = opts.counterMage || findCounterMage(state, caster, spell, target);
     if (counterMage) {
-      if (counterMode === 'assorbimento' && counterMage.mana >= totalGems) chosenCounter = 'assorbimento';
-      else if (counterMode === 'contrasto' && counterMage.mana >= 1) chosenCounter = 'contrasto';
-      else if (counterMode === 'auto') {
-        if (counterMage.mana >= totalGems + 1 && totalGems <= 2 && difficulty <= 8) chosenCounter = 'assorbimento';
+      if (counterMode === 'assorbimento') {
+        absorbPayment = planAbsorptionPayment(counterMage, spell, payment);
+        if (absorbPayment) chosenCounter = 'assorbimento';
+      } else if (counterMode === 'contrasto' && counterMage.mana >= 1) {
+        chosenCounter = 'contrasto';
+      } else if (counterMode === 'auto') {
+        absorbPayment = (counterMage.mana >= totalGems + 1 && totalGems <= 2 && difficulty <= 8)
+          ? planAbsorptionPayment(counterMage, spell, payment) : null;
+        if (absorbPayment) chosenCounter = 'assorbimento';
         else if (counterMage.mana >= 2 && target.side !== caster.side) chosenCounter = 'contrasto';
       }
     }
   }
 
-  if (chosenCounter === 'assorbimento') {
-    counterMage.mana -= totalGems;
-    log(state, `${short(counterMage)} ASSORBE ${spell.name} di ${short(caster)} spendendo ${totalGems} gemme!`);
+  if (chosenCounter === 'assorbimento' && absorbPayment) {
+    applyGemDelta(counterMage, absorbPayment, -1);
+    log(state, `${short(counterMage)} ASSORBE ${spell.name} di ${short(caster)} spendendo ${totalGems} gemme opposte!`);
     return { ok: true, success: false, countered: 'assorbimento', counterMage: counterMage.uid };
   }
   if (chosenCounter === 'contrasto') {
@@ -407,7 +911,8 @@ export function castSpell(state, caster, spellOrName, targetOrUid = null, opts =
     difficulty,
     dice: 1 + mastery,
     modifier: meleePen + altPen + rollModifier(caster, 'pot'),
-    openOnFive: Boolean(caster.abilities?.focus),
+    openOnFive: Boolean(caster.abilities?.focus || caster.abilities?.thaumaturge),
+    noPositiveOpen: Boolean(caster.abilities?.cursed),
     rng: rngOf(state),
     label: `Magia ${spell.name} vs ${difficulty}`,
   });
@@ -513,6 +1018,8 @@ export function invokeMiracle(state, believer, miracleOrName, targetOrUid = null
     difficulty,
     dice: 1 + reinforce,
     modifier: rollModifier(believer, 'divination') - censorFt - (altDiff === 1 ? 2 : 0),
+    openOnFive: Boolean(believer.abilities?.exalted),
+    noPositiveOpen: Boolean(believer.abilities?.cursed),
     rng: rngOf(state),
     label: `Miracolo ${miracle.name} vs ${difficulty}`,
   });

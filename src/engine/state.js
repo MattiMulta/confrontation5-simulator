@@ -2,6 +2,76 @@ import { BASE_DIMS, TABLE } from './rules.js';
 import { resolveTerrain } from './terrain.js';
 import { resolveScenario, selectGeneralUid } from './scenarios.js';
 import { positionFree, nudgeFree } from './geometry.js';
+import { parseArtifactEffect, parseEquipment } from './artifacts.js';
+import { applyAffiliationEffectsToModel } from './affiliations.js';
+
+export const GEM_ELEMENTS = Object.freeze(['luce', 'tenebre', 'aria', 'fuoco', 'terra', 'acqua']);
+
+export function parseDominatedElements(text = '') {
+  const s = String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const out = [];
+  if (/\bistintiv/.test(s)) return ['neutra'];
+  for (const [el, re] of [
+    ['luce', /\bluce\b/],
+    ['tenebre', /\btenebr/],
+    ['fuoco', /\bfuoco\b/],
+    ['acqua', /\bacqua\b/],
+    ['aria', /\baria\b/],
+    ['terra', /\bterra\b/],
+  ]) {
+    if (re.test(s)) out.push(el);
+  }
+  return out;
+}
+
+export function attachManaAccessors(model) {
+  if (!model || Object.getOwnPropertyDescriptor(model, 'mana')?.get) return model;
+  if (!model.manaEl) {
+    const val = Number(model._manaVal ?? model.mana ?? 0);
+    const dom = model.dominatedElements?.length ? model.dominatedElements : ['neutra'];
+    model.manaEl = { luce: 0, tenebre: 0, fuoco: 0, acqua: 0, aria: 0, terra: 0, neutra: 0 };
+    if (val > 0) model.manaEl[dom[0]] = val;
+  }
+  Object.defineProperty(model, 'mana', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      let sum = 0;
+      for (const k in this.manaEl) sum += this.manaEl[k] || 0;
+      return sum;
+    },
+    set(next) {
+      const target = Math.max(0, Math.round(Number(next) || 0));
+      let cur = 0;
+      for (const k in this.manaEl) cur += this.manaEl[k] || 0;
+      let diff = target - cur;
+      if (diff === 0) return;
+      const dom = this.dominatedElements?.length ? this.dominatedElements : ['neutra'];
+      if (diff > 0) {
+        let i = 0;
+        while (diff > 0) {
+          const el = dom[i % dom.length];
+          this.manaEl[el] = (this.manaEl[el] || 0) + 1;
+          diff--;
+          i++;
+        }
+      } else {
+        let rem = -diff;
+        const keys = Object.keys(this.manaEl).sort((a, b) => (this.manaEl[b] || 0) - (this.manaEl[a] || 0));
+        for (const k of keys) {
+          if (rem <= 0) break;
+          const take = Math.min(rem, this.manaEl[k] || 0);
+          this.manaEl[k] -= take;
+          rem -= take;
+        }
+      }
+    },
+  });
+  return model;
+}
 
 export function parseAbilities(text = '') {
   const s = text || '';
@@ -21,6 +91,8 @@ export function parseAbilities(text = '') {
     immuneFear: has(/Immune\s*\(\s*Paura/i) || has(/Immunit[àa]\s*\/\s*Paura/i) || has(/Inalterabile/i),
     fearless: has(/Senza\s*Paura/i),
     regeneration: num(/Rigenerazione\s*\/\s*(\d+)/i),
+    cure: num(/\bCura\s*\/\s*(\d+)/i),
+    ephemeral: num(/\bEffimero\s*\/\s*(\d+)/i),
     ambidextrous: has(/Ambidestro/i),
     counterAttack: has(/Contrattacco/i),
     feint: has(/Finta/i),
@@ -30,12 +102,16 @@ export function parseAbilities(text = '') {
     leap: has(/Balzo/i),
     flight: has(/Volo/i),
     toxic: num(/Tossico\s*\/\s*(\d+)/i),
+    sacredArmor: has(/Armatura\s*Sacra/i),
+    sacredWeapon: has(/Arma\s*Sacra/i),
     armoredSacred: has(/Armatura\s*Sacra/i),
     hardBone: has(/Ossoduro/i),
     flagellum: strArg(/Flagello\s*\/\s*([^;]+)/i),
     furious: has(/Furia\s*Guerriera/i),
     bornKiller: has(/Uccisore\s*Nato/i),
     beastCharge: has(/Carica\s*Bestiale/i),
+    inChargeStr: num(/Forza\s+in\s+Carica\s*\/\s*(\d+)/i),
+    impact: has(/\bImpatto\b/i),
     parry: has(/Parata\b/i),
     audacity: has(/Audacia/i),
     liveliness: has(/Vivacit[àa]/i),
@@ -47,7 +123,8 @@ export function parseAbilities(text = '') {
     crude: has(/Rozzo/i),
     fineBlade: has(/Fine\s*Lama/i),
     dodge: has(/Schivata/i),
-    focus: has(/Focus/i),
+    reflexes: has(/Riflessi/i),
+    focus: has(/\bFocus\b/i),
     brutal: has(/Brutale/i),
     assassin: has(/Assassino/i),
     fanatic: has(/Fanatismo/i),
@@ -58,11 +135,39 @@ export function parseAbilities(text = '') {
     mutagen: snum(/Mutageno\s*\/\s*([+-]?\d+)/i),
     resolute: num(/Risolutezza\s*\/\s*(\d+)/i),
     warCry: num(/Grido\s*di\s*Guerra\s*\/\s*(\d+)/i),
-    masterStrike: num(/Colpo\s*da\s*Maestro\s*\/\s*(\d+)/i),
+    masterStrike: num(/Colpo\s+da\s+Maestro\s*\/\s*(\d+)/i),
     swordsman: has(/Spadaccino/i),
-    just: has(/Giusto/i),
-    rigor: has(/Rigore/i),
+    just: has(/\bGiusto\b/i),
+    rigor: has(/\bRigore\b/i),
     strategist: has(/Stratega/i),
+    exalted: has(/Esaltato/i),
+    thaumaturge: has(/Taumaturgo/i),
+    wild: has(/Selvaggio/i),
+    devotion: has(/Devozione/i),
+    martyr: has(/Martire/i),
+    reorient: has(/Riorientamento/i),
+    rallyCry: has(/Grido\s+di\s+Raduno/i),
+    hyperion: has(/Iperione/i),
+    spiritOf: strArg(/Spirito\s+di\s+([^;]+)/i),
+    summoner: has(/Evocatore/i),
+    cursed: has(/Maledetto/i),
+    desperate: has(/Disperato/i),
+    godBeloved: has(/Amato\s+dagli\s+dei/i),
+    ethereal: has(/\bEtereo\b/i),
+    artificer: has(/Artificiere/i),
+    sapper: has(/Geniere/i),
+    mechanic: num(/Meccanico\s*\/\s*(\d+)/i),
+    awareness: has(/Consapevolezza/i),
+    harass: has(/\bAssillo\b/i),
+    rapid: has(/Rapidit[àa]/i),
+    eliteShooter: has(/Tiratore\s+d['’]élite/i),
+    masterArcher: has(/Maestro\s+arciere/i),
+    quickReload: has(/Ricarica\s+rapida/i),
+    fortuna: has(/\bFortuna\b/i),
+    huge: has(/\bEnorme\b/i),
+    colossal: has(/\bColossale\b/i),
+    gigantic: has(/\bGigantesco\b/i),
+    artifactCap: num(/Artefatto\s*\/\s*([+-]?\d+)/i),
     irremovable: has(/Irremovibile/i),
     ferocious: has(/Feroce/i),
     reinforcements: has(/Rinforzi/i),
@@ -71,16 +176,45 @@ export function parseAbilities(text = '') {
   };
 }
 
-export function createModel(profile, side, cardId, index, pos) {
+export function createModel(profile, side, cardId, index, pos, opts = {}) {
   const dims = BASE_DIMS[profile.base] || BASE_DIMS.Fanteria;
-  const abilities = parseAbilities(profile.abilities);
+  const equipFlags = parseEquipment(profile.equip || '');
+  const artifacts = opts.artifacts ? [...opts.artifacts] : [];
+  let extraAbilities = '';
+  const artifactStatMods = {};
+  const artifactRollMods = {};
+  const artifactPotions = [];
+  let artifactCurative = 0;
+  let manaBonus = 0;
+
+  for (const artName of artifacts) {
+    const eff = parseArtifactEffect(artName, profile.faction);
+    if (eff.abilities) extraAbilities += '; ' + eff.abilities;
+    if (eff.equip) Object.assign(equipFlags, eff.equip);
+    if (eff.statMods) for (const [k, v] of Object.entries(eff.statMods)) artifactStatMods[k] = (artifactStatMods[k] || 0) + v;
+    if (eff.rollMods) for (const [k, v] of Object.entries(eff.rollMods)) artifactRollMods[k] = (artifactRollMods[k] || 0) + v;
+    if (eff.potion) artifactPotions.push({ name: artName, ...eff.potion });
+    if (eff.curative) artifactCurative += 1;
+    if (eff.manaBonus) manaBonus += eff.manaBonus;
+  }
+
+  const abilities = parseAbilities((profile.abilities || '') + extraAbilities);
+  if (equipFlags.steed) abilities.steed = true;
+  if (equipFlags.lance && abilities.inChargeStr == null) abilities.inChargeStr = 1;
+  const dominatedElements = parseDominatedElements(profile.abilities || '');
   const asp = profile.asp ? String(profile.asp).split(/[\s+,/\\]+/).map(Number).filter(n => !Number.isNaN(n)) : [];
-  return {
+  const initMana = profile.pot != null ? profile.pot + manaBonus : 0;
+  const model = {
     uid: `${side}-${cardId}-${index}`,
     side,
     cardId,
     profile,
     abilities,
+    equipFlags,
+    artifacts,
+    artifactPotions,
+    artifactCurative,
+    affiliation: opts.affiliation || null,
     index,
     x: pos.x,
     y: pos.y,
@@ -119,19 +253,26 @@ export function createModel(profile, side, cardId, index, pos) {
     // risorse mistiche
     isMage: profile.pot != null,
     isBeliever: asp.length > 0,
+    dominatedElements,
     aspects: asp,
     fede: asp.reduce((a, b) => a + b, 0),
     faith: asp.reduce((a, b) => a + b, 0), // alias (FEDE)
     ft: asp.reduce((a, b) => a + b, 0),    // F.T. iniziale = somma degli Aspetti
-    mana: profile.pot != null ? profile.pot : 0,
-    maxMana: profile.pot != null ? profile.pot * 2 : 0,
-    statMods: {},
-    rollMods: {},
+    _manaVal: initMana,
+    maxMana: profile.pot != null ? (profile.pot + (artifactStatMods.pot || 0)) * 2 : 0,
+    statMods: { ...artifactStatMods },
+    rollMods: { ...artifactRollMods },
+    baseStatMods: { ...artifactStatMods },
+    baseRollMods: { ...artifactRollMods },
     spells: [],
     miracles: [],
     castThisTurn: [],
     activeEffects: [], // { source, name, statMods, rollMods, flags, duration }
+    durableEffects: [],
   };
+  if (opts.affiliation) applyAffiliationEffectsToModel(model, opts.affiliation);
+  attachManaAccessors(model);
+  return model;
 }
 
 export function defaultDeployment(side, count, cardIndex, cardsPerSide) {
@@ -163,13 +304,16 @@ export function createGame({ armies, units, seed = null, terrain = 'vuoto', scen
     phaseStep: 0,
     difficulty,
     aiDifficulty: aiDifficulty || [difficulty, difficulty],
-    armies: armies.map((a, i) => ({ name: a.name, side: i, faction: a.faction })),
+    armies: armies.map((a, i) => ({ name: a.name, side: i, faction: a.faction, affiliation: a.affiliation || null })),
     terrainId: typeof terrain === 'string' ? terrain : 'custom',
     terrain: resolveTerrain(terrain),
+    traps: [],
+    mysticZones: [],
     scenarioId: scen.id,
     maxTurns: scen.maxTurns,
     objectives: scen.objectives.map(o => ({ ...o })),
     objectiveVP: [0, 0],
+    scenarioData: scen.init ? scen.init() : {},
     generalUid: [null, null],
     cards: [[], []],
     models: [],
@@ -201,7 +345,10 @@ export function createGame({ armies, units, seed = null, terrain = 'vuoto', scen
       const positions = entry.positions || defaultDeployment(side, count, idx, army.entries.length);
       const uids = [];
       for (let i = 0; i < count; i++) {
-        const m = createModel(profile, side, cardId, i, positions[i] || defaultDeployment(side, 1, idx, 1)[0]);
+        const m = createModel(profile, side, cardId, i, positions[i] || defaultDeployment(side, 1, idx, 1)[0], {
+          artifacts: entry.artifacts,
+          affiliation: army.affiliation || null,
+        });
         m.spells = entry.spells || [];
         m.miracles = entry.miracles || [];
         if (!entry.positions) {
@@ -301,5 +448,6 @@ export function deserializeState(json, seed = null) {
   parsed.rng = seed !== null ? mulberry32(seed) : Math.random;
   parsed.turnSpellHits = new Set(parsed.turnSpellHits || []);
   parsed.turnMiracleHits = new Set(parsed.turnMiracleHits || []);
+  for (const m of parsed.models || []) attachManaAccessors(m);
   return parsed;
 }

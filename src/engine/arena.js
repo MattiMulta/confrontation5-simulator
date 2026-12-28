@@ -228,6 +228,15 @@ export function simulateMatch({
 
   const vp = computeScenarioVP(st);
   const dead = [0, 1].map(side => st.models.filter(m => m.side === side && !m.alive).length);
+  const profileSummaries = st.models.map(m => ({
+    profileId: m.profile.id,
+    name: m.profile.name,
+    faction: m.profile.faction,
+    cost: m.profile.cost || 0,
+    side: m.side,
+    alive: m.alive,
+    woundsTaken: m.wounds || 0,
+  }));
   learnFromMatch(brain0, traces[0], st, 0, ratingBefore[1]);
   learnFromMatch(brain1, traces[1], st, 1, ratingBefore[0]);
 
@@ -239,6 +248,7 @@ export function simulateMatch({
     steps,
     vp,
     dead,
+    profileSummaries,
     durationMs: Date.now() - start,
     sides: [brain0.id, brain1.id],
     names: [brain0.name, brain1.name],
@@ -278,6 +288,7 @@ export function aggregateStats(contenders, records, initialRatings = {}) {
   const terrainMap = new Map();
   const scenarioMap = new Map();
   const factionPairMap = new Map();
+  const profileMap = new Map();
 
   const bump = (map, key, side, rec) => {
     if (!map.has(key)) map.set(key, { key, games: 0, wins: 0, losses: 0, draws: 0, vpFor: 0, vpAgainst: 0 });
@@ -358,6 +369,17 @@ export function aggregateStats(contenders, records, initialRatings = {}) {
     if (rec.winner === null) pm.draws++;
     else if (rec.winner === 0) pm.w0++;
     else pm.w1++;
+
+    for (const ps of rec.profileSummaries || []) {
+      const pk = ps.profileId || ps.name;
+      if (!profileMap.has(pk)) {
+        profileMap.set(pk, { id: pk, name: ps.name, faction: ps.faction, cost: ps.cost, games: 0, survived: 0, listWins: 0 });
+      }
+      const pr = profileMap.get(pk);
+      pr.games++;
+      if (ps.alive) pr.survived++;
+      if (rec.winner === ps.side) pr.listWins++;
+    }
   }
 
   const decorate = r => ({
@@ -390,6 +412,12 @@ export function aggregateStats(contenders, records, initialRatings = {}) {
   const totalDuration = records.reduce((s, r) => s + r.durationMs, 0);
   const draws = records.filter(r => r.winner === null).length;
 
+  const profileStats = [...profileMap.values()].map(p => ({
+    ...p,
+    survivalRate: p.games ? Math.round((p.survived / p.games) * 1000) / 10 : 0,
+    listWinRate: p.games ? Math.round((p.listWins / p.games) * 1000) / 10 : 0,
+  })).sort((a, b) => b.listWinRate - a.listWinRate || b.games - a.games);
+
   return {
     totals: {
       matches: records.length,
@@ -406,6 +434,7 @@ export function aggregateStats(contenders, records, initialRatings = {}) {
     terrains: sortedMap(terrainMap),
     scenarios: sortedMap(scenarioMap),
     factionPairs: [...factionPairMap.values()].sort((a, b) => b.games - a.games),
+    profiles: profileStats,
     names: Object.fromEntries([...byId.entries()].map(([id, c]) => [id, c.name])),
     records,
   };
@@ -631,6 +660,82 @@ export async function runTournament({
     champion: championIdx !== null && championIdx >= 0 ? contenders[championIdx] : null,
     standings: stats.contenders,
     stats,
+    aborted: Boolean(signal?.aborted),
+  };
+}
+
+// ---------- Prova in serie (una lista contro più avversarie e scenari) ----------
+export async function runSeriesTrial({
+  armyA,
+  opponents,
+  scenarios = ['annientamento'],
+  matchesPerCell = 6,
+  terrain = 'rovine',
+  seed = 1,
+  units = UNITS,
+  signal = null,
+  onProgress = null,
+  yieldFrame = true,
+} = {}) {
+  const started = Date.now();
+  const contenders = [
+    createBrain({ id: 'listaA', name: armyA.name, icon: '⚔', color: '#e5bc63' }),
+    createBrain({ id: 'opp', name: 'Avversario', icon: '🛡', color: '#5c9ded' }),
+  ];
+  const matrix = [];
+  const allRecords = [];
+  const total = opponents.length * scenarios.length * matchesPerCell;
+  let done = 0;
+
+  for (const opp of opponents) {
+    const row = { opponent: opp.name, faction: opp.faction, byScenario: {} };
+    for (const sc of scenarios) {
+      let wA = 0, wB = 0, dr = 0;
+      for (let g = 0; g < matchesPerCell; g++) {
+        if (signal?.aborted) break;
+        const mSeed = seed + (++done) * 97;
+        const rec = simulateMatch({
+          contenders,
+          armyPool: [],
+          side0: 0,
+          side1: 1,
+          pair: [
+            { id: 'a', name: armyA.name, faction: armyA.faction, formatPA: 200, style: 'custom', army: armyA },
+            { id: opp.id || opp.name, name: opp.name, faction: opp.faction, formatPA: 200, style: 'custom', army: opp },
+          ],
+          terrain: terrain === 'rotazione' ? ALL_TERRAINS[done % ALL_TERRAINS.length] : terrain,
+          scenario: sc,
+          seed: mSeed,
+          label: `${armyA.name} vs ${opp.name} (${sc})`,
+          units,
+        });
+        allRecords.push(rec);
+        if (rec.winner === 0) wA++;
+        else if (rec.winner === 1) wB++;
+        else dr++;
+        if (onProgress) onProgress({ done, total, elapsedMs: Date.now() - started, record: rec });
+        if (yieldFrame && done % 3 === 0) await nextFrame();
+      }
+      const played = wA + wB + dr;
+      row.byScenario[sc] = {
+        winsA: wA,
+        winsB: wB,
+        draws: dr,
+        played,
+        winRateA: played ? Math.round((wA / played) * 1000) / 10 : 0,
+      };
+      if (signal?.aborted) break;
+    }
+    matrix.push(row);
+    if (signal?.aborted) break;
+  }
+
+  return {
+    format: 'series',
+    armyA: armyA.name,
+    scenarios,
+    matrix,
+    stats: aggregateStats(contenders, allRecords),
     aborted: Boolean(signal?.aborted),
   };
 }

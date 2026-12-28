@@ -76,7 +76,8 @@ function modelsOfCombat(state, combat) {
 
 export function combatDiceCount(combat, m) {
   const oppCount = combat.single === m.uid ? combat.opponents.length : 1;
-  return 1 + oppCount + (m.abilities?.bornKiller ? 1 : 0) + (m.beastChargeBonus || 0);
+  const steedDie = (m.abilities?.steed && !m.chargedThisTurn) ? 1 : 0;
+  return 1 + oppCount + (m.abilities?.bornKiller ? 1 : 0) + (m.beastChargeBonus || 0) + steedDie;
 }
 
 export function defaultAllocation(state, combat) {
@@ -186,6 +187,7 @@ function attackOnce(state, attacker, target, combat, opts = {}) {
     modifier: rollModifier(attacker, 'att') + attBonus,
     openOnFive: Boolean(attacker.abilities?.crude),
     noFailOne: Boolean(attacker.abilities?.fineBlade),
+    noPositiveOpen: Boolean(attacker.abilities?.cursed),
     rng,
     label: `ATT ${short(attacker)} → ${short(target)}${useMaster ? ' [Colpo da Maestro]' : ''}${useSwordsmanAtk ? ' [Spadaccino]' : ''}${useToxic ? ' [Tossico]' : ''}`,
   });
@@ -221,6 +223,7 @@ function attackOnce(state, attacker, target, combat, opts = {}) {
     modifier: rollModifier(target, 'dif') - (target.flurryPenalty || 0) + consumeResolute(target),
     openOnFive: Boolean(target.abilities?.dodge),
     noFailOne: Boolean(target.abilities?.parry),
+    noPositiveOpen: Boolean(target.abilities?.cursed),
     rng,
     label: `DIF ${short(target)} vs ${diff}${useSwordsmanDef ? ' (Spadaccino)' : sustained ? ' (sostenuta)' : ''}`,
   });
@@ -257,13 +260,14 @@ function applyHit(state, attacker, target, atkRoll, forceOverride = null, opts =
     return { hit: true, feint: true };
   }
   const useAssassin = Boolean(attacker.abilities?.assassin && attacker.chargedThisTurn);
-  if (useAssassin) attacker.chargedThisTurn = false;
+  const chargeStrBonus = (attacker.chargedThisTurn && attacker.abilities?.inChargeStr) ? attacker.abilities.inChargeStr : 0;
+  if (attacker.chargedThisTurn) attacker.chargedThisTurn = false;
   const fanaticBonus = (attacker.abilities?.fanatic && attacker.allOutAttack) ? 1 : 0;
   const divingBonus = attacker.diving ? 2 : 0;
   const wr = woundRoll({
     attacker,
     defender: target,
-    forceOverride,
+    forceOverride: forceOverride !== null ? forceOverride + chargeStrBonus : (chargeStrBonus ? effectiveStat(attacker, 'for') + chargeStrBonus : null),
     fanaticBonus,
     divingBonus,
     assassin: useAssassin,
