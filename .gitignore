@@ -2,5 +2,7 @@
 **/.DS_Store
 node_modules/
 Materiale/
+Modelli/
+Proxy_Infinity/
 *.log
 .env
