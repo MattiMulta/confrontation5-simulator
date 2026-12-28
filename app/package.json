@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "author": "MattiMulta <multarimattia06@gmail.com>",
+  "homepage": "https://github.com/MattiMulta/confrontation5-simulator",
   "main": "electron/main.cjs",
   "description": "Simulatore 2D/3D di Confrontation 5 (regole C2015.2016) con IA evolutiva, tornei e statistiche",
   "scripts": {
