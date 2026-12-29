@@ -329,6 +329,8 @@ export function createAppServer(opts = {}) {
   return http.createServer(createRequestHandler(opts));
 }
 
+export { downsampleStl };
+
 export function startServer({ port = PORT, host = '127.0.0.1', root = ROOT, modelsRoot = null } = {}) {
   const srv = createAppServer({ root, modelsRoot });
   return new Promise((resolve, reject) => {
