@@ -162,6 +162,9 @@ async function createMainWindow() {
 
 ipcMain.handle('c5:get-models-folder', () => serverHandle?.getModelsRoot() || null);
 ipcMain.handle('c5:select-models-folder', () => chooseModelsFolder());
+ipcMain.handle('c5:quit-app', () => {
+  app.quit();
+});
 
 app.whenReady().then(async () => {
   if (process.platform === 'darwin' && fs.existsSync(ICON_PATH) && app.dock) {

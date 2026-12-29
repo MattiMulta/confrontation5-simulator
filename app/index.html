@@ -112,6 +112,7 @@
         <button id="startPlayBtn" class="primary start-cta">⚔ Scendi in Campo</button>
         <button id="startContinueBtn" class="secondary">📂 Continua Partita Salvata</button>
         <button id="installAppBtn" class="secondary hidden">📲 Installa App</button>
+        <button id="quitAppBtn" class="danger">⏻ Esci</button>
       </div>
     </div>
   </section>
@@ -450,6 +451,21 @@
       for (const b of btns) b.addEventListener('click', toggle);
       document.addEventListener('fullscreenchange', sync);
       document.addEventListener('webkitfullscreenchange', sync);
+    })();
+
+    (() => {
+      const btn = document.getElementById('quitAppBtn');
+      if (!btn) return;
+      btn.addEventListener('click', async () => {
+        if (window.c5Desktop?.quitApp) {
+          try { await window.c5Desktop.quitApp(); } catch {}
+          return;
+        }
+        window.close();
+        setTimeout(() => {
+          if (!window.closed) alert("Puoi chiudere l'app chiudendo questa scheda/finestra del browser.");
+        }, 150);
+      });
     })();
 
     (() => {
