@@ -648,3 +648,11 @@ canvas { display: block; cursor: crosshair; }
 @media (max-width: 760px) {
   .phase-card .btn-row button, .phase-card .btn-row .pill { flex: 1 1 100%; }
 }
+
+/* Turn owner clarity */
+.turn-info[data-owner="player"] { color: #9fe3a8; }
+.turn-info[data-owner="ai"] { color: #f2b0a8; }
+.turn-info[data-owner="ended"] { color: var(--accent); }
+.deck-info { font-size: 11.5px; color: #d7ccb8; line-height: 1.35; }
+.army-box.active-side { box-shadow: inset 0 0 0 1px rgba(233,210,122,.35), 0 0 0 1px rgba(233,210,122,.18); }
+.army-box.active-side h3::after { content: " — turno attivo"; color: #f0dfb0; font-size: 10px; font-weight: 600; }

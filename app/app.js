@@ -348,14 +348,31 @@ function renderUI() {
   finalizeLearningIfEnded();
   const vp = computeScenarioVP(state);
   const turnCap = state.maxTurns ? `/${state.maxTurns}` : '';
-  el('turnInfo').textContent = `Turno ${state.turn}${turnCap} — ${PHASE_LABELS[state.phase] || state.phase}`;
-  el('deckInfo').textContent = `PV: ${vp[0]}–${vp[1]} · Carte A ${cardRemaining(state, 0)} | B ${cardRemaining(state, 1)} · Aut ${state.authority?.[0] || 0}/${state.authority?.[1] || 0}`;
+  const phaseLabel = PHASE_LABELS[state.phase] || state.phase;
+  const side = state.activeSide ?? state.tacticalWinner ?? 0;
+  const sideName = state.armies?.[side]?.name || (side === 0 ? 'Armata A' : 'Armata B');
+  const isAiControlled = (ui.mode === 'vs-ai' || ui.mode === 'vs-learning') && side === 1;
+  const isHumanVsAi = (ui.mode === 'vs-ai' || ui.mode === 'vs-learning');
+  const turnOwner = state.phase === 'deploy' ? 'Schieramento'
+    : state.phase === 'strategic' ? `Iniziativa: ${sideName}`
+    : state.phase === 'ended' ? 'Partita terminata'
+    : (isAiControlled ? `Turno IA: ${sideName}` : `Tocca a te: ${sideName}`);
+
+  el('turnInfo').textContent = `Turno ${state.turn}${turnCap} — ${phaseLabel} · ${turnOwner}`;
+  el('turnInfo').dataset.owner = isAiControlled ? 'ai' : (state.phase === 'ended' ? 'ended' : 'player');
+  const yourSide = isHumanVsAi ? 'Tu = Armata A (blu) · IA = Armata B (rossa)' : 'Armata A (blu) · Armata B (rossa)';
+  el('deckInfo').textContent = `${yourSide} · PV ${vp[0]}–${vp[1]} · Carte A ${cardRemaining(state, 0)} | B ${cardRemaining(state, 1)} · Aut ${state.authority?.[0] || 0}/${state.authority?.[1] || 0}`;
   el('hint').textContent = ui.targetMode
     ? (ui.targetMode.startsWith('spell:') || ui.targetMode.startsWith('miracle:')
       ? `Modalità ${ui.targetMode.split(':')[1]}: clicca un bersaglio (Esc per annullare)`
       : `Modalità ${ACTION_LABELS[ui.targetMode.replace('target-', '')] || ui.targetMode}: clicca destinazione/bersaglio (Esc per annullare)`)
-    : (state.phase === 'deploy' ? 'Trascina le basi per schierare (gli Esploratori possono avanzare), poi premi «Calcola Tattica».' :
-       state.phase === 'activation' ? 'Seleziona un modello attivo per muoverlo, caricare, tirare o lanciare magie.' : '');
+    : (state.phase === 'deploy' ? 'Schieramento: trascina le tue miniature nella tua zona, poi premi «Calcola Tattica».'
+       : state.phase === 'strategic' ? 'Fase strategica: premi «Inizia Attivazione» per iniziare il turno.'
+       : state.phase === 'activation'
+         ? (isAiControlled
+           ? `Sta giocando l'IA (${sideName}). Premi il pulsante turno IA se serve.`
+           : 'Tocca a te: 1) seleziona una tua miniatura 2) scegli un\'azione (Muovi/Carica/Tiro/Magia) 3) clicca sul campo o sul bersaglio.')
+         : '');
 
   const phaseCtl = el('phaseControls');
   phaseCtl.innerHTML = '';
@@ -931,16 +948,21 @@ function renderSelected() {
 }
 
 function renderArmies() {
-  el('armiesInfo').innerHTML = state.armies.map((a, side) => `
-    <div class="army-box s${side}">
-      <h3>${a.name} (${a.faction})</h3>
+  const isHumanVsAi = (ui.mode === 'vs-ai' || ui.mode === 'vs-learning');
+  el('armiesInfo').innerHTML = state.armies.map((a, side) => {
+    const owner = isHumanVsAi ? (side === 0 ? ' (TU)' : ' (IA)') : ` (Armata ${side === 0 ? 'A' : 'B'})`;
+    const active = state.phase === 'activation' && state.activeSide === side ? ' active-side' : '';
+    return `
+    <div class="army-box s${side}${active}">
+      <h3>${a.name}${owner} (${a.faction})</h3>
       ${state.cards[side].map(c => {
         const cur = state.declaration && state.declaration.cardIds.includes(c.id) && state.declaration.side === side;
         const inDeck = state.deck[side].includes(c.id);
         const cls = cur ? 'current' : (!inDeck ? 'used' : '');
         return `<div class="card-entry ${cls}"><span>${c.label}</span><span>${inDeck ? '●' : '✓'}</span></div>`;
       }).join('')}
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 function renderLog() {
