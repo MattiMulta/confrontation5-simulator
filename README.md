@@ -7,10 +7,18 @@ Simulatore tattico per **Confrontation 5** (regolamento italiano C2015.2016) con
 
 ## Avvio rapido
 
+Web (browser):
 ```bash
 cd app
 npm install
 npm start
+```
+
+Desktop da sorgente (consigliato per avere sempre l’ultima versione locale):
+```bash
+cd app
+npm install
+npm run app
 ```
 
 La versione web è responsive e installabile come PWA (desktop/tablet/smartphone).

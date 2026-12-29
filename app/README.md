@@ -14,12 +14,13 @@ Apri `http://127.0.0.1:8080` nel browser.
 
 La stessa versione web è utilizzabile da desktop, tablet e smartphone (layout responsive) e può essere installata come **PWA** dal browser (“Installa app” / “Aggiungi alla schermata Home”).
 
-## App desktop (Electron)
+## App desktop (Electron, consigliata da sorgente)
 ```bash
 cd app
 npm install
 npm run app
 ```
+Avvia l'app desktop direttamente dal codice locale (senza installare un pacchetto). Dopo un `git pull` basta rilanciare `npm run app` per usare subito la versione aggiornata.
 
 ## Installer desktop (Windows / Linux / macOS)
 Gli installer vengono generati con `electron-builder` (GitHub Actions: workflow **Build Electron App**).
