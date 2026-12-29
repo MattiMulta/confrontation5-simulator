@@ -37,6 +37,11 @@ npm run dist:mac    # macOS
 
 Gli artefatti vengono creati in `app/dist/`. Su GitHub, il workflow può essere avviato manualmente (Actions) oppure tramite push di un tag `v*` (che pubblica anche la Release con gli installer).
 
+### Aggiornamenti (app desktop)
+- Nel menu iniziale dell'app: pulsante **«Controlla aggiornamenti»** (verifica l'ultima release GitHub e, se disponibile, propone il download).
+- Da terminale (dalla cartella `app/`): `npm run check-update`
+- Da terminale (app installata su macOS): `"/Applications/Confrontation 5.app/Contents/MacOS/Confrontation 5" --check-update`
+
 ## Test
 ```bash
 cd app

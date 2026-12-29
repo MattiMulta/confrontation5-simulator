@@ -1,6 +1,6 @@
 {
   "name": "confrontation5-simulator",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "author": "MattiMulta <multarimattia06@gmail.com>",
@@ -11,6 +11,7 @@
     "start": "node server.mjs",
     "test": "node --test test/*.test.js",
     "app": "electron .",
+    "check-update": "electron . --check-update",
     "dist": "electron-builder",
     "dist:mac": "electron-builder --mac --publish never",
     "dist:win": "electron-builder --win --publish never",

@@ -112,8 +112,10 @@
         <button id="startPlayBtn" class="primary start-cta">⚔ Scendi in Campo</button>
         <button id="startContinueBtn" class="secondary">📂 Continua Partita Salvata</button>
         <button id="installAppBtn" class="secondary hidden">📲 Installa App</button>
+        <button id="checkUpdatesBtn" class="secondary">🔄 Controlla aggiornamenti</button>
         <button id="quitAppBtn" class="danger">⏻ Esci</button>
       </div>
+      <div id="updateStatus" class="update-status" aria-live="polite"></div>
     </div>
   </section>
 
@@ -465,6 +467,54 @@
         setTimeout(() => {
           if (!window.closed) alert("Puoi chiudere l'app chiudendo questa scheda/finestra del browser.");
         }, 150);
+      });
+    })();
+
+    (() => {
+      const btn = document.getElementById('checkUpdatesBtn');
+      const out = document.getElementById('updateStatus');
+      if (!btn || !out) return;
+
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        out.textContent = 'Controllo aggiornamenti...';
+        try {
+          let r;
+          if (window.c5Desktop?.checkForUpdates) {
+            r = await window.c5Desktop.checkForUpdates();
+            if (!r.ok) throw new Error(r.error || 'Errore sconosciuto');
+          } else {
+            const res = await fetch('https://api.github.com/repos/MattiMulta/confrontation5-simulator/releases/latest', { headers: { 'Accept': 'application/vnd.github+json' } });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const rel = await res.json();
+            const latest = String(rel.tag_name || rel.name || '').trim();
+            out.textContent = `Ultima release: ${latest}. Per la versione web ricarica la pagina (Cmd/Ctrl+Shift+R).`;
+            return;
+          }
+
+          if (!r.updateAvailable) {
+            out.textContent = `Nessun aggiornamento disponibile (versione ${r.current}).`;
+            return;
+          }
+
+          out.textContent = `Aggiornamento disponibile: ${r.current} → ${r.latest}. `;
+          const link = document.createElement('a');
+          link.href = (r.asset && r.asset.url) || r.url;
+          link.textContent = r.asset ? `Scarica ${r.asset.name}` : 'Apri release';
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.addEventListener('click', async (e) => {
+            if (window.c5Desktop?.openExternal) {
+              e.preventDefault();
+              await window.c5Desktop.openExternal(link.href);
+            }
+          });
+          out.appendChild(link);
+        } catch (err) {
+          out.textContent = `Impossibile controllare aggiornamenti: ${err?.message || err}`;
+        } finally {
+          btn.disabled = false;
+        }
       });
     })();
 

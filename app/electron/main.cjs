@@ -160,13 +160,99 @@ async function createMainWindow() {
   });
 }
 
+const GITHUB_REPO = 'MattiMulta/confrontation5-simulator';
+
+function parseVer(v) {
+  return String(v || '').replace(/^v/i, '').trim().split('.').map((n) => parseInt(n, 10) || 0);
+}
+function isNewer(a, b) {
+  const A = parseVer(a), B = parseVer(b);
+  for (let i = 0; i < Math.max(A.length, B.length); i++) {
+    const da = A[i] || 0, db = B[i] || 0;
+    if (da > db) return true;
+    if (da < db) return false;
+  }
+  return false;
+}
+function pickUpdateAsset(assets) {
+  const list = Array.isArray(assets) ? assets : [];
+  const arch = process.arch;
+  if (process.platform === 'darwin') {
+    return list.find((a) => a.name.endsWith('.dmg') && a.name.includes(arch))
+      || list.find((a) => a.name.endsWith('.dmg'))
+      || list.find((a) => a.name.endsWith('.zip') && a.name.includes(arch))
+      || null;
+  }
+  if (process.platform === 'win32') {
+    return list.find((a) => /Setup/i.test(a.name) && a.name.endsWith('.exe'))
+      || list.find((a) => a.name.endsWith('.exe'))
+      || null;
+  }
+  if (process.platform === 'linux') {
+    return list.find((a) => a.name.endsWith('.AppImage'))
+      || list.find((a) => a.name.endsWith('.deb'))
+      || null;
+  }
+  return null;
+}
+async function checkForUpdates() {
+  const current = app.getVersion();
+  const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+    headers: { 'User-Agent': 'confrontation5-simulator', 'Accept': 'application/vnd.github+json' },
+  });
+  if (!res.ok) throw new Error(`Controllo aggiornamenti fallito (HTTP ${res.status})`);
+  const rel = await res.json();
+  const latest = String(rel.tag_name || rel.name || '').trim();
+  const updateAvailable = isNewer(latest, current);
+  const assets = Array.isArray(rel.assets) ? rel.assets.map((a) => ({ name: a.name, url: a.browser_download_url, size: a.size || 0 })) : [];
+  return {
+    current,
+    latest,
+    updateAvailable,
+    url: rel.html_url || `https://github.com/${GITHUB_REPO}/releases/latest`,
+    asset: pickUpdateAsset(assets),
+  };
+}
+
 ipcMain.handle('c5:get-models-folder', () => serverHandle?.getModelsRoot() || null);
 ipcMain.handle('c5:select-models-folder', () => chooseModelsFolder());
 ipcMain.handle('c5:quit-app', () => {
   app.quit();
 });
+ipcMain.handle('c5:check-for-updates', async () => {
+  try {
+    return { ok: true, ...await checkForUpdates() };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err), current: app.getVersion() };
+  }
+});
+ipcMain.handle('c5:open-external', async (_evt, url) => {
+  const safe = String(url || '');
+  if (/^https:\/\/github\.com\//.test(safe) || /^https:\/\/objects\.githubusercontent\.com\//.test(safe)) {
+    await shell.openExternal(safe);
+    return { ok: true };
+  }
+  return { ok: false, error: 'URL non consentito' };
+});
 
 app.whenReady().then(async () => {
+  if (process.argv.includes('--check-update')) {
+    try {
+      const r = await checkForUpdates();
+      if (!r.updateAvailable) {
+        console.log(`Nessun aggiornamento disponibile (versione ${r.current}).`);
+      } else {
+        console.log(`Aggiornamento disponibile: ${r.current} -> ${r.latest}`);
+        console.log(r.asset?.url || r.url);
+      }
+      app.exit(0);
+    } catch (err) {
+      console.error(`Errore controllo aggiornamenti: ${err?.message || err}`);
+      app.exit(1);
+    }
+    return;
+  }
+
   if (process.platform === 'darwin' && fs.existsSync(ICON_PATH) && app.dock) {
     app.dock.setIcon(ICON_PATH);
   }
