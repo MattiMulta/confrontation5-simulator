@@ -219,8 +219,13 @@ canvas { display: block; cursor: crosshair; }
 .board3d { width: 100%; height: 100%; min-height: 440px; cursor: grab; touch-action: none; }
 .board3d:active { cursor: grabbing; }
 .hint {
-  font-size: 11.5px; color: #c7bda8; text-align: center; min-height: 16px;
-  font-style: italic;
+  font-size: 12.5px; color: #f3e6c2; text-align: center; min-height: 18px;
+  font-style: normal;
+  background: linear-gradient(180deg, #2a2418 0%, #1d1912 100%);
+  border: 1px solid #7a5a2a;
+  border-radius: 6px;
+  padding: 8px 10px;
+  line-height: 1.35;
 }
 
 .panel-col {
@@ -243,6 +248,22 @@ canvas { display: block; cursor: crosshair; }
 }
 .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .btn-row:last-child { margin-bottom: 0; }
+.phase-card .btn-row button,
+.phase-card .btn-row .pill {
+  min-height: 38px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+.phase-card #actionControls button {
+  flex: 1 1 140px;
+}
+.phase-card #phaseControls button {
+  flex: 1 1 120px;
+}
+.selected-card {
+  border-color: #6a5a3a;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(229,188,99,0.08);
+}
 
 /* Confrontation Reference Card for Selected Model */
 .selected-info { font-size: 12px; }
@@ -591,4 +612,39 @@ canvas { display: block; cursor: crosshair; }
 @media (max-width: 900px) and (orientation: landscape) {
   .canvas-wrap { min-height: 72svh; height: 72svh; }
   .board3d { min-height: 72svh; }
+}
+
+/* Move UX helpers */
+.panel-help {
+  font-size: 11.5px;
+  color: #d8ccb3;
+  margin: -2px 0 8px;
+  line-height: 1.35;
+}
+#phaseControls:empty::before {
+  content: "Nessuna fase disponibile.";
+  color: #9f9688;
+  font-size: 11px;
+}
+#actionControls:empty::before {
+  content: "Seleziona una miniatura per vedere le azioni.";
+  color: #9f9688;
+  font-size: 11px;
+}
+#actionControls button,
+#phaseControls button {
+  white-space: normal;
+  line-height: 1.2;
+}
+.combat-box { scroll-margin-top: 10px; }
+
+@media (max-width: 1024px) {
+  .phase-card { order: -2; }
+  .selected-card { order: -1; }
+}
+#actionControls .primary, #phaseControls .primary, #actionControls button.suggested, #phaseControls button.suggested {
+  box-shadow: 0 0 0 1px rgba(233,210,122,.28), 0 6px 16px rgba(0,0,0,.35);
+}
+@media (max-width: 760px) {
+  .phase-card .btn-row button, .phase-card .btn-row .pill { flex: 1 1 100%; }
 }
