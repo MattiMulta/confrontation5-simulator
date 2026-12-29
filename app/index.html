@@ -111,6 +111,7 @@
       <div class="start-actions">
         <button id="startPlayBtn" class="primary start-cta">⚔ Scendi in Campo</button>
         <button id="startContinueBtn" class="secondary">📂 Continua Partita Salvata</button>
+        <button id="installAppBtn" class="secondary hidden">📲 Installa App</button>
       </div>
     </div>
   </section>
@@ -198,6 +199,7 @@
       <button id="viewToggleBtn" class="pill primary">Vista: 3D</button>
       <button id="newGameBtn" class="pill">↻ Nuova partita</button>
       <button id="autoBtn" class="pill secondary">▶ Partita automatica</button>
+      <button id="fullscreenBtn" class="pill">⛶ Schermo intero</button>
       <button id="menuToggleBtn" class="pill">☰ Setup ▸</button>
     </div>
   </header>
@@ -399,6 +401,49 @@
         navigator.serviceWorker.register('./sw.js').catch(() => {});
       });
     }
+
+    (() => {
+      const btn = document.getElementById('installAppBtn');
+      if (!btn) return;
+      let deferred = null;
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferred = e;
+        btn.classList.remove('hidden');
+      });
+      btn.addEventListener('click', async () => {
+        if (!deferred) return;
+        deferred.prompt();
+        try { await deferred.userChoice; } catch {}
+        deferred = null;
+        btn.classList.add('hidden');
+      });
+      window.addEventListener('appinstalled', () => {
+        deferred = null;
+        btn.classList.add('hidden');
+      });
+    })();
+
+    (() => {
+      const fsBtn = document.getElementById('fullscreenBtn');
+      if (!fsBtn) return;
+      const sync = () => { fsBtn.textContent = document.fullscreenElement ? '⛶ Esci schermo intero' : '⛶ Schermo intero'; };
+      fsBtn.addEventListener('click', async () => {
+        try {
+          if (!document.fullscreenElement) {
+            const el = document.documentElement;
+            if (el.requestFullscreen) await el.requestFullscreen();
+            else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+          } else {
+            if (document.exitFullscreen) await document.exitFullscreen();
+            else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+          }
+        } catch {}
+        sync();
+      });
+      document.addEventListener('fullscreenchange', sync);
+      document.addEventListener('webkitfullscreenchange', sync);
+    })();
   </script>
 </body>
 </html>
