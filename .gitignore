@@ -7,3 +7,5 @@ Modelli/
 Proxy_Infinity/
 *.log
 .env
+app/tmp/
+app/assets/models/optimized/
