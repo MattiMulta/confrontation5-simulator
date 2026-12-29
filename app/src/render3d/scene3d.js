@@ -161,7 +161,7 @@ export class Scene3D {
     this.raycaster.setFromCamera(ndc, this.camera);
     const hit = new THREE.Vector3();
     this.raycaster.ray.intersectPlane(this.groundPlane, hit);
-    return { ndc, x: hit.x + 30, y: hit.z + 60 };
+    return { ndc, x: hit.x, y: hit.z + 60 };
   }
 
   _pickModelUid(ndc) {
@@ -284,16 +284,15 @@ export class Scene3D {
 
     for (const t of terrain) {
       const z = t.y - 60;
-      const x3 = t.x - 30;
       if (t.kind === 'forest') {
         const pad = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(t.w, t.h) * 0.52, Math.max(t.w, t.h) * 0.56, 0.28, 16), mossMat);
         pad.scale.set(t.w / Math.max(t.w, t.h), 1, t.h / Math.max(t.w, t.h));
-        pad.position.set(x3, 0.14, z);
+        pad.position.set(t.x, 0.14, z);
         pad.receiveShadow = true;
         this.terrainGroup.add(pad);
         const treeCoords = [[-0.25, -0.22, 1.15], [0.24, -0.15, 0.95], [0.02, 0.24, 1.05], [-0.18, 0.22, 0.85]];
         for (const [ox, oz, sc] of treeCoords) {
-          const tx = x3 + ox * t.w, tz = z + oz * t.h;
+          const tx = t.x + ox * t.w, tz = z + oz * t.h;
           const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * sc, 0.32 * sc, 2.0 * sc, 7), trunkMat);
           trunk.position.set(tx, 1.0 * sc, tz);
           trunk.castShadow = true;
@@ -313,15 +312,15 @@ export class Scene3D {
         const h = 7.6;
         // Basamento a gradoni
         const plinth = new THREE.Mesh(new THREE.BoxGeometry(t.w, 1.0, t.h), darkStoneMat);
-        plinth.position.set(x3, 0.5, z);
+        plinth.position.set(t.x, 0.5, z);
         plinth.castShadow = true; plinth.receiveShadow = true;
         // Corpo principale leggermente rastremato
         const body = new THREE.Mesh(new THREE.BoxGeometry(t.w * 0.82, h - 1.6, t.h * 0.82), stoneMat);
-        body.position.set(x3, 1.0 + (h - 1.6) / 2, z);
+        body.position.set(t.x, 1.0 + (h - 1.6) / 2, z);
         body.castShadow = true; body.receiveShadow = true;
         // Capitello / cima spezzata
         const cap = new THREE.Mesh(new THREE.BoxGeometry(t.w * 0.9, 0.9, t.h * 0.88), darkStoneMat);
-        cap.position.set(x3, h - 0.45, z);
+        cap.position.set(t.x, h - 0.45, z);
         cap.rotation.z = t.kind === 'pillar' ? 0.05 : -0.04;
         cap.castShadow = true;
         this.terrainGroup.add(plinth, body, cap);
@@ -329,12 +328,12 @@ export class Scene3D {
         // Muretto / macerie a blocchi sfalsati
         const h = 1.65;
         const base = new THREE.Mesh(new THREE.BoxGeometry(t.w, h * 0.65, t.h), stoneMat);
-        base.position.set(x3, h * 0.325, z);
+        base.position.set(t.x, h * 0.325, z);
         base.castShadow = true; base.receiveShadow = true;
         this.terrainGroup.add(base);
         const stones = Math.max(2, Math.floor(t.w / 2.6));
         for (let i = 0; i < stones; i++) {
-          const sx = x3 - t.w / 2 + ((i + 0.5) / stones) * t.w;
+          const sx = t.x - t.w / 2 + ((i + 0.5) / stones) * t.w;
           const bh = (0.4 + ((i * 37) % 5) * 0.14);
           const block = new THREE.Mesh(new THREE.BoxGeometry(t.w / stones - 0.25, bh, t.h * 0.78), darkStoneMat);
           block.position.set(sx, h * 0.65 + bh / 2, z);
@@ -363,15 +362,14 @@ export class Scene3D {
     });
     for (const obj of objectives) {
       const z = obj.y - 60;
-      const x3 = obj.x - 30;
       const ring = new THREE.Mesh(new THREE.RingGeometry(obj.r - 0.3, obj.r, 48), ringMat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(x3, 0.05, z);
+      ring.position.set(obj.x, 0.05, z);
       const dais = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.4, 0.35, 8), daisMat);
-      dais.position.set(x3, 0.18, z);
+      dais.position.set(obj.x, 0.18, z);
       dais.receiveShadow = true;
       const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.68), crystalMat);
-      crystal.position.set(x3, 1.65, z);
+      crystal.position.set(obj.x, 1.65, z);
       crystal.castShadow = true;
       this.objGroup.add(ring, dais, crystal);
       this.animatedProps.push({ mesh: crystal, baseY: 1.65, phase: obj.x * 0.3 });
@@ -381,14 +379,14 @@ export class Scene3D {
       const r = tr.r || 2.5;
       const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.25, r, 24), trapMat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(tr.x - 30, 0.06, tr.y - 60);
+      ring.position.set(tr.x, 0.06, tr.y - 60);
       this.objGroup.add(ring);
     }
     const zoneMat = new THREE.MeshBasicMaterial({ color: 0xc580f0, side: THREE.DoubleSide, transparent: true, opacity: 0.22 });
     for (const mz of mysticZones) {
       const disc = new THREE.Mesh(new THREE.CircleGeometry(mz.r || 5, 32), zoneMat);
       disc.rotation.x = -Math.PI / 2;
-      disc.position.set(mz.x - 30, 0.07, mz.y - 60);
+      disc.position.set(mz.x, 0.07, mz.y - 60);
       this.objGroup.add(disc);
     }
   }
@@ -510,7 +508,7 @@ export class Scene3D {
 
       const alt = m.altitude || 0;
       const altY = alt * 4.5;
-      entry.root.position.set(m.x - 30, altY, m.y - 60);
+      entry.root.position.set(m.x, altY, m.y - 60);
       entry.root.rotation.y = Math.PI / 2 - (m.facing ?? 0);
 
       entry.selRing.visible = ui.selectedUid === m.uid;
@@ -575,7 +573,7 @@ export class Scene3D {
           rangeCm = rc === Infinity ? 120 : (rc === 'aura' ? faithAuraRadius(m) : rc);
         }
         this.rangeRing.scale.set(rangeCm, rangeCm, 1);
-        this.rangeRing.position.set(m.x - 30, 0.06, m.y - 60);
+        this.rangeRing.position.set(m.x, 0.06, m.y - 60);
         this.rangeRing.visible = true;
       } else this.rangeRing.visible = false;
     } else {
