@@ -371,7 +371,9 @@ function renderUI() {
        : state.phase === 'activation'
          ? (isAiControlled
            ? `Sta giocando l'IA (${sideName}). Premi il pulsante turno IA se serve.`
-           : 'Tocca a te: 1) seleziona una tua miniatura 2) scegli un\'azione (Muovi/Carica/Tiro/Magia) 3) clicca sul campo o sul bersaglio.')
+           : (!state.declaration
+             ? `Tocca a te (${sideName}): premi «Gioca carta» per attivare le miniature, poi selezionale e muovile.`
+             : 'Tocca a te: 1) seleziona una miniatura attiva 2) scegli un\'azione (Correre/Marciare/Carica/Tiro/Magia) 3) clicca sul campo o sul bersaglio.'))
          : '');
 
   const phaseCtl = el('phaseControls');
