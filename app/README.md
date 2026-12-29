@@ -12,6 +12,8 @@ npm start
 ```
 Apri `http://127.0.0.1:8080` nel browser.
 
+La stessa versione web è utilizzabile da desktop, tablet e smartphone (layout responsive) e può essere installata come **PWA** dal browser (“Installa app” / “Aggiungi alla schermata Home”).
+
 ## App desktop (Electron)
 ```bash
 cd app

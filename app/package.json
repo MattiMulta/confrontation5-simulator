@@ -27,6 +27,8 @@
       "index.html",
       "style.css",
       "app.js",
+      "sw.js",
+      "manifest.webmanifest",
       "server.mjs",
       "src/**/*",
       "assets/**/*",

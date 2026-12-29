@@ -13,6 +13,8 @@ npm install
 npm start
 ```
 
+La versione web è responsive e installabile come PWA (desktop/tablet/smartphone).
+
 ## Installer desktop
 
 Build automatici (Windows / Linux / macOS) via GitHub Actions (**Build Electron App**). Gli artefatti sono disponibili nelle run del workflow; su tag `v*` vengono pubblicati anche nella Release.

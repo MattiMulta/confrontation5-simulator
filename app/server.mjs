@@ -19,6 +19,8 @@ const MIME = {
   '.json': 'application/json; charset=utf-8', '.stl': 'application/octet-stream',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp',
 };
 
 // Piccola cache LRU dei buffer STL già campionati

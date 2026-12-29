@@ -1,0 +1,20 @@
+{
+  "name": "Confrontation 5 — Simulatore 2D / 3D",
+  "short_name": "Confrontation 5",
+  "description": "Simulatore tattico di Confrontation 5 con vista 2D/3D, IA evolutiva e gestione armate.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1a1712",
+  "theme_color": "#1a1712",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./electron/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
