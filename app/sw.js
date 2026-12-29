@@ -1,4 +1,4 @@
-const CACHE = 'c5-v1';
+const CACHE = 'c5-v2';
 const PRECACHE = [
   './',
   './index.html',

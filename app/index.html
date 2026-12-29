@@ -127,6 +127,7 @@
         </div>
         <div class="quick-bar">
           <button id="duelHomeBtn" class="pill">🏠 Menu</button>
+          <button class="pill fullscreenBtn">⛶ Schermo intero</button>
         </div>
       </header>
 
@@ -165,6 +166,7 @@
         <div class="quick-bar">
           <button id="arenaHomeBtn" class="pill">🏠 Menu</button>
           <button id="arenaResetBtn" class="pill">↺ Azzera cervelli</button>
+          <button class="pill fullscreenBtn">⛶ Schermo intero</button>
         </div>
       </header>
 
@@ -199,7 +201,7 @@
       <button id="viewToggleBtn" class="pill primary">Vista: 3D</button>
       <button id="newGameBtn" class="pill">↻ Nuova partita</button>
       <button id="autoBtn" class="pill secondary">▶ Partita automatica</button>
-      <button id="fullscreenBtn" class="pill">⛶ Schermo intero</button>
+      <button id="fullscreenBtn" class="pill fullscreenBtn">⛶ Schermo intero</button>
       <button id="menuToggleBtn" class="pill">☰ Setup ▸</button>
     </div>
   </header>
@@ -425,10 +427,13 @@
     })();
 
     (() => {
-      const fsBtn = document.getElementById('fullscreenBtn');
-      if (!fsBtn) return;
-      const sync = () => { fsBtn.textContent = document.fullscreenElement ? '⛶ Esci schermo intero' : '⛶ Schermo intero'; };
-      fsBtn.addEventListener('click', async () => {
+      const btns = Array.from(document.querySelectorAll('.fullscreenBtn'));
+      if (!btns.length) return;
+      const sync = () => {
+        const label = document.fullscreenElement ? '⛶ Esci schermo intero' : '⛶ Schermo intero';
+        for (const b of btns) b.textContent = label;
+      };
+      const toggle = async () => {
         try {
           if (!document.fullscreenElement) {
             const el = document.documentElement;
@@ -440,9 +445,63 @@
           }
         } catch {}
         sync();
-      });
+      };
+      for (const b of btns) b.addEventListener('click', toggle);
       document.addEventListener('fullscreenchange', sync);
       document.addEventListener('webkitfullscreenchange', sync);
+    })();
+
+    (() => {
+      const KEY = 'c5_start_settings_v1';
+      const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
+      const save = (patch) => { try { localStorage.setItem(KEY, JSON.stringify({ ...load(), ...patch })); } catch {} };
+      const $ = (id) => document.getElementById(id);
+
+      const modeCards = Array.from(document.querySelectorAll('#startModes .mode-card[data-mode]'));
+      modeCards.forEach((btn) => btn.addEventListener('click', () => save({ mode: btn.dataset.mode })));
+
+      for (const [id, name] of [
+        ['startPresetSelect', 'preset'],
+        ['startTerrainSelect', 'terrain'],
+        ['startScenarioSelect', 'scenario'],
+        ['startDifficultySelect', 'difficulty'],
+        ['startViewSelect', 'view'],
+      ]) {
+        const el = $(id);
+        if (el) el.addEventListener('change', () => save({ [name]: el.value }));
+      }
+
+      const restore = () => {
+        const s = load();
+        if (!s || typeof s !== 'object') return;
+        if (s.mode) {
+          const btn = modeCards.find((b) => b.dataset.mode === s.mode);
+          if (btn && !btn.classList.contains('selected')) btn.click();
+        }
+        for (const [id, name] of [
+          ['startPresetSelect', 'preset'],
+          ['startTerrainSelect', 'terrain'],
+          ['startScenarioSelect', 'scenario'],
+          ['startDifficultySelect', 'difficulty'],
+          ['startViewSelect', 'view'],
+        ]) {
+          const el = $(id);
+          if (el && s[name] && Array.from(el.options).some((o) => o.value === s[name])) {
+            el.value = s[name];
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+      };
+
+      let tries = 0;
+      const tick = () => {
+        tries++;
+        const preset = $('startPresetSelect');
+        if (preset && preset.options.length > 0) { restore(); return; }
+        if (tries < 60) setTimeout(tick, 120);
+      };
+      if (document.readyState === 'complete') tick();
+      else window.addEventListener('load', tick);
     })();
   </script>
 </body>
